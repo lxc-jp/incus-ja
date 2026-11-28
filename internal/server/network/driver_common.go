@@ -23,6 +23,7 @@ import (
 	"github.com/lxc/incus/v7/internal/server/db"
 	dbCluster "github.com/lxc/incus/v7/internal/server/db/cluster"
 	"github.com/lxc/incus/v7/internal/server/network/acl"
+	"github.com/lxc/incus/v7/internal/server/project"
 	"github.com/lxc/incus/v7/internal/server/state"
 	internalUtil "github.com/lxc/incus/v7/internal/util"
 	"github.com/lxc/incus/v7/internal/version"
@@ -176,6 +177,7 @@ func (n *common) validateZoneNames(config map[string]string) error {
 
 	var err error
 	var zones []dbCluster.NetworkZone
+	var p *api.Project
 	zoneProjects := make(map[string]string)
 
 	err = n.state.DB.Cluster.Transaction(context.TODO(), func(ctx context.Context, tx *db.ClusterTx) error {
@@ -188,7 +190,14 @@ func (n *common) validateZoneNames(config map[string]string) error {
 			zoneProjects[zone.Name] = zone.Project
 		}
 
-		return nil
+		dbProject, err := dbCluster.GetProject(ctx, tx.Tx(), n.project)
+		if err != nil {
+			return err
+		}
+
+		p, err = dbProject.ToAPI(ctx, tx.Tx())
+
+		return err
 	})
 	if err != nil {
 		return err
@@ -208,6 +217,11 @@ func (n *common) validateZoneNames(config map[string]string) error {
 			zoneProjectName, found := zoneProjects[keyZoneName]
 			if !found {
 				return fmt.Errorf("Invalid %q, network zone %q not found", keyName, keyZoneName)
+			}
+
+			// A restricted project may only publish into the zones it was given.
+			if !project.NetworkZoneAllowed(p.Config, keyZoneName) {
+				return fmt.Errorf("Invalid %q, network zone %q not allowed in project", keyName, keyZoneName)
 			}
 
 			_, zoneProjectUsed := zoneProjectsUsed[zoneProjectName]
@@ -379,8 +393,8 @@ func (n *common) DHCPv6Ranges() []iprange.Range {
 	return dhcpRanges
 }
 
-// update the internal config variables, and if not cluster notification, notifies all nodes and updates database.
-func (n *common) update(applyNetwork api.NetworkPut, targetNode string, clientType request.ClientType) error {
+// update the internal config variables, and if not cluster notification, notifies nodes following policy and updates database.
+func (n *common) update(applyNetwork api.NetworkPut, targetNode string, clientType request.ClientType, notifyPolicy cluster.NotifierPolicy) error {
 	// Update internal config before database has been updated (so that if update is a notification we apply
 	// the config being supplied and not that in the database).
 	n.description = applyNetwork.Description
@@ -390,8 +404,8 @@ func (n *common) update(applyNetwork api.NetworkPut, targetNode string, clientTy
 	// update the database.
 	if clientType != request.ClientTypeNotifier {
 		if targetNode == "" {
-			// Notify all other nodes to update the network if no target specified.
-			notifier, err := cluster.NewNotifier(n.state, n.state.Endpoints.NetworkCert(), n.state.ServerCert(), cluster.NotifyAll)
+			// Notify nodes to update the network if no target specified.
+			notifier, err := cluster.NewNotifier(n.state, n.state.Endpoints.NetworkCert(), n.state.ServerCert(), notifyPolicy)
 			if err != nil {
 				return err
 			}

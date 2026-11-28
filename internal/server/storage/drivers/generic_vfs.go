@@ -190,6 +190,11 @@ func genericVFSMigrateVolume(d Driver, s *state.State, vol Volume, conn io.ReadW
 		return ErrNotSupported
 	}
 
+	// The instance backup file holds the pool config, the target writes its own.
+	if vol.volType == VolumeTypeContainer || vol.volType == VolumeTypeVM {
+		rsyncArgs = append(rsyncArgs, "--exclude", "/backup.yaml")
+	}
+
 	// Define function to send a filesystem volume.
 	sendFSVol := func(vol Volume, conn io.ReadWriteCloser, mountPath string) error {
 		var wrapper *ioprogress.ProgressTracker
@@ -353,11 +358,15 @@ func genericVFSCreateVolumeFromMigration(d Driver, initVolume func(vol Volume) (
 		d.Logger().Debug("Receiving filesystem volume started", logger.Ctx{"volName": volName, "path": path, "features": volTargetArgs.MigrationType.Features})
 		defer d.Logger().Debug("Receiving filesystem volume stopped", logger.Ctx{"volName": volName, "path": path})
 
-		return rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features)
+		// Keep the target directory's owner and mode for instance volumes, as the source controls them otherwise.
+		return rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features, vol.Type() != VolumeTypeCustom)
 	}
 
 	// Block volumes are compressed if negotiated with the source.
 	compress := slices.Contains(volTargetArgs.MigrationType.Features, migration.BlockFeatureCompress)
+
+	// A volume created empty and about to be fully written doesn't need another reset.
+	cleared := !volTargetArgs.Refresh && (preFiller == nil || preFiller.Fill == nil) && d.Info().ZeroUnpack && !IsQcow2Block(vol)
 
 	recvBlockVol := func(volName string, conn io.ReadWriteCloser, path string) error {
 		var wrapper *ioprogress.ProgressTracker
@@ -378,10 +387,14 @@ func genericVFSCreateVolumeFromMigration(d Driver, initVolume func(vol Volume) (
 		}
 
 		// Reset the disk.
-		err := linux.ClearBlock(path, 0)
-		if err != nil {
-			return err
+		if !cleared {
+			err := linux.ClearBlock(path, 0)
+			if err != nil {
+				return err
+			}
 		}
+
+		cleared = false
 
 		to, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {
@@ -560,7 +573,19 @@ func genericVFSGetVolumeDiskPath(vol Volume) (string, error) {
 		return "", ErrNotSupported
 	}
 
-	return filepath.Join(vol.MountPath(), genericVolumeDiskFile), nil
+	diskPath := filepath.Join(vol.MountPath(), genericVolumeDiskFile)
+
+	// The disk file gets opened by path as root, so never hand out something that leads outside the volume.
+	fi, err := os.Lstat(diskPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+
+	if err == nil && !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("Block volume file %q isn't a regular file", diskPath)
+	}
+
+	return diskPath, nil
 }
 
 // genericVFSBackupVolume is a generic BackupVolume implementation for VFS-only drivers.
@@ -677,6 +702,9 @@ func genericVFSBackupUnpack(d Driver, sysOS *sys.OS, vol Volume, snapshots []str
 
 	reverter.Add(func() { _ = d.DeleteVolume(vol, op) })
 
+	// A volume created empty and about to be fully written doesn't need another reset.
+	cleared := d.Info().ZeroUnpack && !IsQcow2Block(vol)
+
 	getDiskPath := func(v Volume) (string, error) {
 		if v.contentType != ContentTypeBlock && v.contentType != ContentTypeISO {
 			return "", nil
@@ -711,11 +739,13 @@ func genericVFSBackupUnpack(d Driver, sysOS *sys.OS, vol Volume, snapshots []str
 				return err
 			}
 
-			return UnpackVolume(d, vol, srcData, tarArgs, unpacker, backupSnapshotPrefix, mountPath, diskPath)
+			return UnpackVolume(d, vol, srcData, tarArgs, unpacker, backupSnapshotPrefix, mountPath, diskPath, cleared)
 		}, op)
 		if err != nil {
 			return nil, nil, err
 		}
+
+		cleared = false
 
 		snapVol, err := vol.NewSnapshot(snapName)
 		if err != nil {
@@ -753,7 +783,7 @@ func genericVFSBackupUnpack(d Driver, sysOS *sys.OS, vol Volume, snapshots []str
 		return nil, nil, err
 	}
 
-	err = UnpackVolume(d, vol, srcData, tarArgs, unpacker, filepath.Join(basePrefix, BackupPrefix(vol)), mountPath, diskPath)
+	err = UnpackVolume(d, vol, srcData, tarArgs, unpacker, filepath.Join(basePrefix, BackupPrefix(vol)), mountPath, diskPath, cleared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -833,6 +863,9 @@ func genericVFSCopyVolume(d Driver, initVolume func(vol Volume) (revert.Hook, er
 		return err
 	}
 
+	// Only a new volume is empty, and a new qcow2 volume isn't cleared.
+	targetEmpty := !refresh && !IsQcow2Block(vol)
+
 	// Define function to send a block volume.
 	sendBlockVol := func(srcVol Volume, targetVol Volume) error {
 		srcDevPath, err := d.GetVolumeDiskPath(srcVol)
@@ -845,8 +878,23 @@ func genericVFSCopyVolume(d Driver, initVolume func(vol Volume) (revert.Hook, er
 			return err
 		}
 
-		d.Logger().Debug("Copying block volume", logger.Ctx{"srcDevPath": srcDevPath, "targetPath": targetDevPath})
-		err = copyDevice(srcDevPath, targetDevPath)
+		// A sparse copy skips zeroes, so needs an empty target.
+		sparse := true
+		if !targetEmpty {
+			if d.Info().ZeroUnpack {
+				sparse = false
+			} else {
+				err = linux.ClearBlock(targetDevPath, 0)
+				if err != nil {
+					return err
+				}
+			}
+		}
+
+		targetEmpty = false
+
+		d.Logger().Debug("Copying block volume", logger.Ctx{"srcDevPath": srcDevPath, "targetPath": targetDevPath, "sparse": sparse})
+		err = copyDevice(srcDevPath, targetDevPath, sparse)
 		if err != nil {
 			return err
 		}
@@ -866,14 +914,16 @@ func genericVFSCopyVolume(d Driver, initVolume func(vol Volume) (revert.Hook, er
 				// subsequent filesystem rsync transfers benefit from only transferring the files
 				// that changed between snapshots.
 				err := srcVol.MountTask(func(srcMountPath string, op *operations.Operation) error {
-					if srcVol.contentType != ContentTypeBlock || srcVol.volType != VolumeTypeCustom {
+					// Custom block and ISO volumes only hold a disk.
+					customBlock := srcVol.volType == VolumeTypeCustom && IsContentBlock(srcVol.contentType)
+					if !customBlock {
 						err := sendFSVol(srcMountPath, targetMountPath)
 						if err != nil {
 							return err
 						}
 					}
 
-					if srcVol.IsVMBlock() || srcVol.contentType == ContentTypeBlock && srcVol.volType == VolumeTypeCustom {
+					if srcVol.IsVMBlock() || customBlock {
 						err := sendBlockVol(srcVol, vol)
 						if err != nil {
 							return err
@@ -913,14 +963,16 @@ func genericVFSCopyVolume(d Driver, initVolume func(vol Volume) (revert.Hook, er
 
 		// Copy source to destination (mounting each volume if needed).
 		err := srcVol.MountTask(func(srcMountPath string, op *operations.Operation) error {
-			if srcVol.contentType != ContentTypeBlock || srcVol.volType != VolumeTypeCustom {
+			// Custom block and ISO volumes only hold a disk.
+			customBlock := srcVol.volType == VolumeTypeCustom && IsContentBlock(srcVol.contentType)
+			if !customBlock {
 				err := sendFSVol(srcMountPath, targetMountPath)
 				if err != nil {
 					return err
 				}
 			}
 
-			if srcVol.IsVMBlock() || srcVol.contentType == ContentTypeBlock && srcVol.volType == VolumeTypeCustom {
+			if srcVol.IsVMBlock() || customBlock {
 				err := sendBlockVol(srcVol, vol)
 				if err != nil {
 					return err

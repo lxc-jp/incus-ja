@@ -1,9 +1,11 @@
 package drivers
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,6 +35,7 @@ type Bitmap struct {
 type FormatData struct {
 	Bitmaps       []Bitmap `json:"bitmaps"`
 	LazyRefcounts bool     `json:"lazy-refcounts"`
+	ExtendedL2    bool     `json:"extended-l2"`
 }
 
 // FormatSpecific contains format dependent metadata.
@@ -72,6 +75,17 @@ func Qcow2Create(path string, backingPath string, size int64) error {
 	}
 
 	_, err := subprocess.RunCommand("qemu-img", args...)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// Qcow2CreateOverlay creates a qcow2 image recording backingPath as its backing file without opening it,
+// for use while the backing image is still being written by a running instance.
+func Qcow2CreateOverlay(path string, backingPath string, size int64) error {
+	_, err := subprocess.RunCommand("qemu-img", "create", "-f", "qcow2", "-o", "lazy_refcounts=on", "-u", "-b", backingPath, "-F", "qcow2", path, fmt.Sprintf("%db", size))
 	if err != nil {
 		return err
 	}
@@ -155,9 +169,93 @@ func Qcow2Commit(path string) error {
 	return nil
 }
 
-// Qcow2Info returns information about a qcow2 image.
+// Qcow2IsStandalone reports whether a qcow2 file refers to no external file. It parses the header
+// itself rather than trusting qemu-img, which would already open an external data file.
+func Qcow2IsStandalone(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	// Read the fixed part of the qcow2 v3 header.
+	hdr := make([]byte, 80)
+	_, err = io.ReadFull(f, hdr)
+	if err != nil {
+		return false, err
+	}
+
+	if string(hdr[0:4]) != "QFI\xfb" {
+		return false, fmt.Errorf("Not a qcow2 image: %q", path)
+	}
+
+	// A non-zero backing file offset means the image has a backing file.
+	if binary.BigEndian.Uint64(hdr[8:16]) != 0 {
+		return false, nil
+	}
+
+	// From version 3, incompatible feature bit 2 marks an external data file.
+	version := binary.BigEndian.Uint32(hdr[4:8])
+	if version >= 3 {
+		incompatibleFeatures := binary.BigEndian.Uint64(hdr[72:80])
+		if incompatibleFeatures&(1<<2) != 0 {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
+// RawInfo returns information about a volume read as raw. The format is forced, so that a
+// tenant-crafted header in the volume's own content can't make qemu-img follow a host path.
+func RawInfo(path string) (*ImageInfo, error) {
+	imgJSON, err := subprocess.RunCommand("qemu-img", "info", "-U", "--output=json", "-f", "raw", path)
+	if err != nil {
+		return nil, err
+	}
+
+	imgInfo := ImageInfo{}
+
+	err = json.Unmarshal([]byte(imgJSON), &imgInfo)
+	if err != nil {
+		return nil, fmt.Errorf("Failed unmarshalling image info %q: %w (%q)", path, err, imgJSON)
+	}
+
+	return &imgInfo, nil
+}
+
+// qcow2Format returns the format to pass to qemu-img, qcow2 only when the header carries its magic.
+// Trusting qemu-img's detection would let it follow a path named by a header written into the volume.
+func qcow2Format(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	magic := make([]byte, 4)
+	_, err = io.ReadFull(f, magic)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+
+	if string(magic) == "QFI\xfb" {
+		return BlockVolumeTypeQcow2, nil
+	}
+
+	return BlockVolumeTypeRaw, nil
+}
+
+// Qcow2Info returns information about a qcow2 image, or a raw one if the path isn't a qcow2 file.
 func Qcow2Info(path string) (*ImageInfo, error) {
-	imgJSON, err := subprocess.RunCommand("qemu-img", "info", "-U", "--output=json", path)
+	format, err := qcow2Format(path)
+	if err != nil {
+		return nil, err
+	}
+
+	imgJSON, err := subprocess.RunCommand("qemu-img", "info", "-U", "--output=json", "-f", format, path)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +273,12 @@ func Qcow2Info(path string) (*ImageInfo, error) {
 // Qcow2BackingChain returns information about the backing chain of a qcow2 image.
 func Qcow2BackingChain(path string) ([]string, error) {
 	result := []string{}
-	imgJSON, err := subprocess.RunCommand("qemu-img", "info", "-U", "--backing-chain", "--output=json", path)
+	format, err := qcow2Format(path)
+	if err != nil {
+		return nil, err
+	}
+
+	imgJSON, err := subprocess.RunCommand("qemu-img", "info", "-U", "--backing-chain", "--output=json", "-f", format, path)
 	if err != nil {
 		return nil, err
 	}

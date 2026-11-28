@@ -225,7 +225,8 @@ EOF
 "
             ;;
         zfs)
-            poolExtraConfig="zfs.pool_name=$(incus storage get "${poolName}" zfs.pool_name)
+            zfsPoolName=$(incus storage get "${poolName}" zfs.pool_name)
+            poolExtraConfig="zfs.pool_name=${zfsPoolName}
 "
             ;;
         ceph)
@@ -251,6 +252,23 @@ $(truenas_api_key)
         incus admin sql global "PRAGMA foreign_keys=ON; DELETE FROM instances WHERE name='c1'"
         incus admin sql global "PRAGMA foreign_keys=ON; DELETE FROM storage_volumes WHERE name='c1'"
         incus admin sql global "PRAGMA foreign_keys=ON; DELETE FROM storage_pools WHERE name='${poolName}'"
+
+        if [ "${poolDriver}" = "zfs" ]; then
+            # Recovery must refuse a dataset that was never used by Incus.
+            zfs create "${zfsPoolName}/empty"
+            ! cat << EOF | incus admin recover || false
+yes
+${poolName}
+${poolDriver}
+${zfsPoolName}/empty
+
+no
+yes
+yes
+EOF
+            [ "$(zfs list -H -r -o name "${zfsPoolName}/empty" | wc -l)" = "1" ]
+            zfs destroy "${zfsPoolName}/empty"
+        fi
 
         cat << EOF | incus admin recover
 yes
@@ -399,20 +417,30 @@ test_backup_import_with_project() {
         incus export c2 "${INCUS_DIR}/c2-optimized.tar.gz" --optimized-storage
     fi
 
+    incus config set c2 user.foo=bar
+    incus config device override c2 root user.foo=bar
     incus export c2 "${INCUS_DIR}/c2.tar.gz"
     incus delete --force c2
 
     incus import "${INCUS_DIR}/c2.tar.gz"
-    incus import "${INCUS_DIR}/c2.tar.gz" c3
+    incus import "${INCUS_DIR}/c2.tar.gz" c3 -c user.foo= -c user.bar=baz -d root,user.foo= -d root,user.bar=baz
     incus info c2 | grep snap0
     incus info c3 | grep snap0
+
+    # check the config and device overrides
+    [ "$(incus config get c2 user.foo)" = "bar" ]
+    [ "$(incus config device get c2 root user.foo)" = "bar" ]
+    [ "$(incus config get c3 user.foo)" = "" ]
+    [ "$(incus config get c3 user.bar)" = "baz" ]
+    [ "$(incus config device get c3 root user.foo)" = "" ]
+    [ "$(incus config device get c3 root user.bar)" = "baz" ]
     incus start c2
     incus start c3
     incus stop c2 --force
     incus stop c3 --force
 
     # Import into a restricted project, the volatile keys of the backup get regenerated.
-    incus project create "$project-restricted" -c restricted=true -c features.images=false
+    incus project create "$project-restricted" -c restricted=true -c restricted.snapshots=allow -c features.images=false
     incus profile device add default root disk path="/" pool="incustest-$(basename "${INCUS_DIR}")" --project "$project-restricted"
     incus import "${INCUS_DIR}/c2.tar.gz" --project "$project-restricted"
     incus info c2 --project "$project-restricted" | grep snap0
@@ -829,6 +857,39 @@ test_backup_volume_export_with_project() {
         incus storage volume delete "${custom_vol_pool}" testvol --project "$project-b"
         incus storage volume delete "${custom_vol_pool}" testvol2 --project "$project-b"
     fi
+
+    # Test import from a URL.
+    port="$(local_tcp_port)"
+    python3 -m http.server --bind 127.0.0.1 --directory "${INCUS_DIR}" "${port}" > /dev/null 2>&1 &
+    http_pid=$!
+    while ! curl -s -o /dev/null "http://127.0.0.1:${port}/"; do
+        sleep 0.1
+    done
+
+    incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/testvol.tar.gz" testvol3
+    incus storage volume get "${custom_vol_pool}" testvol3 user.foo | grep -Fx "post-test-snap1"
+    incus storage volume get "${custom_vol_pool}" testvol3/test-snap0 user.foo | grep -Fx "test-snap0"
+    incus storage volume delete "${custom_vol_pool}" testvol3
+    ! incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/missing.tar.gz" testvol3 || false
+
+    if [ "${project}" != "default" ]; then
+        # Downloads are bounded by the project's disk budget.
+        disk_usage="$(incus query "/1.0/projects/${project}-b/state" | jq -r .resources.disk.usage)"
+        incus project set "$project-b" limits.disk="$((disk_usage + 10))B"
+        incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/testvol.tar.gz" testvol3 --project "$project-b" 2>&1 | grep -F "exceeding quota"
+        incus project unset "$project-b" limits.disk
+
+        # Restricted projects only import from their allowed servers.
+        incus project set "$project-b" restricted=true
+        incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/testvol.tar.gz" testvol3 --project "$project-b" 2>&1 | grep -F "isn't allowed in this project"
+        incus project set "$project-b" restricted.backups.servers="127.0.0.1:${port}"
+        incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/testvol.tar.gz" testvol3 --project "$project-b"
+        incus storage volume delete "${custom_vol_pool}" testvol3 --project "$project-b"
+        incus project unset "$project-b" restricted.backups.servers
+        incus project unset "$project-b" restricted
+    fi
+
+    kill "${http_pid}"
 
     # Test optimized import.
     if [ "$incus_backend" = "btrfs" ] || [ "$incus_backend" = "zfs" ]; then

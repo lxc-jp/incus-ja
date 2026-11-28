@@ -59,6 +59,10 @@ func (c *cmdFile) command() *cobra.Command {
 	fileDeleteCmd := cmdFileDelete{global: c.global, file: c}
 	cmd.AddCommand(fileDeleteCmd.command())
 
+	// List
+	fileListCmd := cmdFileList{global: c.global, file: c, lister: &listable[fileListEntry]{global: c.global}}
+	cmd.AddCommand(fileListCmd.command())
+
 	// Mount
 	fileMountCmd := cmdFileMount{global: c.global, file: c}
 	cmd.AddCommand(fileMountCmd.command())
@@ -877,6 +881,62 @@ func (c *cmdFilePush) run(cmd *cobra.Command, args []string) error {
 	}
 
 	return c.push(parsed[0].StringList, parsed[1])
+}
+
+// List.
+type cmdFileList struct {
+	global *cmdGlobal
+	file   *cmdFile
+	lister *listable[fileListEntry]
+}
+
+var cmdFileListUsage = u.Usage{u.MakePath(u.Instance, u.Path).Remote()}
+
+func (c *cmdFileList) command() *cobra.Command {
+	cmd := &cobra.Command{}
+	cmd.Use = cli.U("list", cmdFileListUsage...)
+	cmd.Aliases = []string{"ls"}
+	cmd.Short = i18n.G("List files in instances")
+	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G("List files in instances"))
+	cmd.Example = cli.FormatSection("", i18n.G(
+		`incus file list foo/etc
+    List the files in the /etc directory of instance "foo".`,
+	))
+
+	c.lister.init(cmd, "ntsmugM", fileListColumns)
+
+	cmd.RunE = c.run
+
+	cmd.ValidArgsFunction = func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return c.global.cmpFiles(toComplete, false)
+	}
+
+	return cmd
+}
+
+func (c *cmdFileList) run(cmd *cobra.Command, args []string) error {
+	parsed, err := c.global.Parse(cmdFileListUsage, cmd, args)
+	if err != nil {
+		return err
+	}
+
+	d := parsed[0].RemoteServer
+	instanceName := parsed[0].RemoteObject.List[0].String
+	filePath := parsed[0].RemoteObject.List[1].String
+
+	sftpConn, err := d.GetInstanceFileSFTP(instanceName)
+	if err != nil {
+		return err
+	}
+
+	defer logger.WarnOnError(sftpConn.Close, "Failed to close SFTP connection")
+
+	entries, err := sftpListFiles(sftpConn, filePath)
+	if err != nil {
+		return err
+	}
+
+	return c.lister.run(entries)
 }
 
 // Mount.

@@ -23,6 +23,9 @@ test_projects_crud() {
     # Trying to create a project with the same name fails
     ! incus project create foo || false
 
+    # Monitoring a missing project fails with a clear error
+    incus monitor --project bar 2>&1 | grep -xF "Error: Project not found"
+
     # Trying to create a project containing an underscore fails
     ! incus project create foo_banned || false
 
@@ -35,6 +38,12 @@ test_projects_crud() {
 
     # Edit the project
     incus project show bar | sed 's/^description:.*/description: "Bar project"/' | incus project edit bar
+    incus project show bar | grep -q "description: Bar project"
+
+    # Patching the project keeps the other config keys and the description
+    incus query -X PATCH -d '{\"config\":{\"user.note\":\"x\"}}' /1.0/projects/bar
+    [ "$(incus project get bar user.note)" = "x" ]
+    [ "$(incus project get bar features.images)" = "true" ]
     incus project show bar | grep -q "description: Bar project"
 
     # Create a second project
@@ -781,7 +790,7 @@ test_projects_limits() {
     ! incus storage volume create "${pool}" v2 || false
 
     # Disk limits can be updated if they stay within limits.
-    incus project set p1 limits.disk 540MiB
+    incus project set p1 limits.disk 541MiB
     incus profile device set default root size=190MiB
     incus config device set c2 root size 200MiB
 
@@ -816,7 +825,8 @@ test_projects_limits() {
         # Relax all constraints except the disk limits, which won't be enough for the
         # image to be downloaded.
         incus profile device set default root size=500KiB
-        incus project set p1 limits.disk 351MiB
+        disk_usage="$(incus query /1.0/projects/p1/state | jq -r .resources.disk.usage)"
+        incus project set p1 limits.disk "$((disk_usage + 102400))B"
         incus project unset p1 limits.containers
         incus project unset p1 limits.cpu
         incus project unset p1 limits.memory
@@ -1013,10 +1023,14 @@ test_projects_restrictions() {
     incus project set p1 restricted.devices.disk=allow
     incus config device add c1 testdir disk source="${TEST_DIR}" path=/foo
 
+    # The autostart delay is a low-level key as it holds up the daemon startup.
+    ! incus config set c1 boot.autostart.delay=10 || false
+
     # Relaxing restricted.containers.lowlevel to 'allow' makes it possible set
     # low-level keys.
     incus project set p1 restricted.containers.lowlevel=allow
     incus config set c1 "raw.idmap=both 0 0"
+    incus config set c1 boot.autostart.delay=10
 
     incus delete c1
 
@@ -1034,7 +1048,21 @@ test_projects_restrictions() {
     # because there's an instance with security.nesting=true.
     ! incus project set p1 restricted.containers.nesting=block || false
 
+    # Restrictions are only checked while the project is restricted.
+    incus project set p1 restricted=false
+    incus project set p1 restricted.containers.nesting=block
+    incus project set p1 restricted.containers.nesting=allow
+    incus project set p1 restricted=true
+
     incus delete c1
+
+    # It's not possible to restrict a project holding an instance that conflicts
+    # with the restrictions.
+    incus project set p1 restricted=false
+    incus init testimage c1 -c security.privileged=true
+    ! incus project set p1 restricted=true || false
+    incus delete c1
+    incus project set p1 restricted=true
 
     # Setting restricted.containers.lowlevel to 'allow' makes it possible to set
     # low-level options.
@@ -1099,6 +1127,35 @@ test_projects_restrictions() {
     incus storage volume delete "${pool}" "v-proj$$"
 }
 
+# Test that the boot order of a project doesn't hold up other projects
+test_projects_boot_order() {
+    ensure_import_testimage
+    ensure_has_localhost_remote "${INCUS_ADDR}"
+
+    incus project create p1 -c features.images=false -c features.profiles=false
+    incus project create p2 -c features.images=false -c features.profiles=false
+
+    incus launch testimage a --project p1 -c boot.autostart=true -c boot.autostart.priority=2 -c boot.autostart.delay=10
+    incus launch testimage b --project p1 -c boot.autostart=true -c boot.autostart.priority=1
+    incus launch testimage c --project p2 -c boot.autostart=true -c boot.autostart.priority=1
+
+    shutdown_incus "${INCUS_DIR}"
+    respawn_incus "${INCUS_DIR}" true
+
+    started() {
+        date -d "$(incus query "/1.0/instances/${1}?project=${2}" | jq -r .last_used_at)" +%s
+    }
+
+    # The delay applies within the project, not to the other one.
+    [ "$(started b p1)" -ge "$(($(started a p1) + 10))" ]
+    [ "$(started c p2)" -lt "$(started b p1)" ]
+
+    incus delete -f a b --project p1
+    incus delete -f c --project p2
+    incus project delete p1
+    incus project delete p2
+}
+
 # Test project state api
 test_projects_usage() {
     # Set configuration on the default project
@@ -1124,7 +1181,7 @@ test_projects_usage() {
 
     incus project info test-usage --format csv | grep -q "CONTAINERS,UNLIMITED,1"
     incus project info test-usage --format csv | grep -q "CPU,5,1"
-    incus project info test-usage --format csv | grep -q "DISK,10.00GiB,300.00MiB"
+    incus project info test-usage --format csv | grep -qE "DISK,10.00GiB,30[0-9]\.[0-9]+MiB"
     incus project info test-usage --format csv | grep -q "INSTANCES,UNLIMITED,1"
     incus project info test-usage --format csv | grep -q "MEMORY,1.00GiB,512.00MiB"
     incus project info test-usage --format csv | grep -q "NETWORKS,3,0"

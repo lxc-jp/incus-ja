@@ -53,6 +53,10 @@ func (c *cmdStorageVolumeFile) command() *cobra.Command {
 	storageVolumeFileDeleteCmd := cmdStorageVolumeFileDelete{global: c.global, storage: c.storage, storageVolume: c.storageVolume, storageVolumeFile: c}
 	cmd.AddCommand(storageVolumeFileDeleteCmd.command())
 
+	// List
+	storageVolumeFileListCmd := cmdStorageVolumeFileList{global: c.global, storage: c.storage, storageVolume: c.storageVolume, storageVolumeFile: c, lister: &listable[fileListEntry]{global: c.global}}
+	cmd.AddCommand(storageVolumeFileListCmd.command())
+
 	// Mount
 	storageVolumeFileMountCmd := cmdStorageVolumeFileMount{global: c.global, storage: c.storage, storageVolume: c.storageVolume, storageVolumeFile: c}
 	cmd.AddCommand(storageVolumeFileMountCmd.command())
@@ -311,6 +315,62 @@ func (c *cmdStorageVolumeFileDelete) run(cmd *cobra.Command, args []string) erro
 	return nil
 }
 
+// List.
+type cmdStorageVolumeFileList struct {
+	global            *cmdGlobal
+	storage           *cmdStorage
+	storageVolume     *cmdStorageVolume
+	storageVolumeFile *cmdStorageVolumeFile
+	lister            *listable[fileListEntry]
+}
+
+var cmdStorageVolumeFileListUsage = u.Usage{u.Pool.Remote(), u.MakePath(u.Volume, u.Path)}
+
+func (c *cmdStorageVolumeFileList) command() *cobra.Command {
+	cmd := &cobra.Command{}
+	cmd.Use = cli.U("list", cmdStorageVolumeFileListUsage...)
+	cmd.Aliases = []string{"ls"}
+	cmd.Short = i18n.G("List files in custom volumes")
+	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G("List files in custom volumes"))
+	cmd.Example = cli.FormatSection("", i18n.G(
+		`incus storage volume file list default vol1/data
+    List the files in the data directory of custom volume "vol1".`,
+	))
+
+	c.lister.init(cmd, "ntsmugM", fileListColumns)
+
+	cmd.RunE = c.run
+
+	return cmd
+}
+
+func (c *cmdStorageVolumeFileList) run(cmd *cobra.Command, args []string) error {
+	parsed, err := c.global.Parse(cmdStorageVolumeFileListUsage, cmd, args)
+	if err != nil {
+		return err
+	}
+
+	d := parsed[0].RemoteServer
+	poolName := parsed[0].RemoteObject.String
+	volName := parsed[1].List[0].String
+	fPath := parsed[1].List[1].String
+
+	// Connect to SFTP.
+	sftpConn, err := d.GetStoragePoolVolumeFileSFTP(poolName, "custom", volName)
+	if err != nil {
+		return err
+	}
+
+	defer logger.WarnOnError(sftpConn.Close, "Failed to close SFTP connection")
+
+	entries, err := sftpListFiles(sftpConn, fPath)
+	if err != nil {
+		return err
+	}
+
+	return c.lister.run(entries)
+}
+
 // Mount.
 type cmdStorageVolumeFileMount struct {
 	global            *cmdGlobal
@@ -506,11 +566,11 @@ func (c *cmdStorageVolumeFilePull) command() *cobra.Command {
 	cmd.Short = i18n.G("Pull files from custom volumes")
 	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(`Pull files from custom volumes`))
 	cmd.Example = cli.FormatSection("", i18n.G(
-		`incus custom volume file pull local v1/foo/etc/hosts .
-   To pull /etc/hosts from the custom volume and write it to the current directory.
+		`incus storage volume file pull local v1/etc/hosts .
+   To pull /etc/hosts from the custom volume "v1" and write it to the current directory.
 
-incus file pull local v1 foo/etc/hosts -
-   To pull /etc/hosts from the custom volume and write its output to standard output.`,
+incus storage volume file pull local v1/etc/hosts -
+   To pull /etc/hosts from the custom volume "v1" and write its output to standard output.`,
 	))
 
 	cli.AddBoolFlag(cmd.Flags(), &c.storageVolumeFile.flagMkdir, "create-dirs|p", i18n.G("Create any directories necessary"))
@@ -703,7 +763,7 @@ func (c *cmdStorageVolumeFilePush) command() *cobra.Command {
 		`incus storage volume file push /etc/hosts local v1/etc/hosts
    To push /etc/hosts into the custom volume "v1".
 
-echo "Hello world" | incus storage volume file push - local v1 test
+echo "Hello world" | incus storage volume file push - local v1/test
    To read "Hello world" from standard input and write it into test in volume "v1".`,
 	))
 

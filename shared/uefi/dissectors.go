@@ -1,10 +1,12 @@
 package uefi
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -31,6 +33,11 @@ func wrap[T any](f func(*reader) (T, error), g func(*writer, T) error) dissector
 			return v, nil
 		},
 		format: func(in json.RawMessage) ([]byte, error) {
+			// A list may be empty, anything else needs its data.
+			if string(bytes.TrimSpace(in)) == "null" && reflect.TypeFor[T]().Kind() != reflect.Slice {
+				return nil, errors.New("Missing variable data")
+			}
+
 			w := newWriter()
 			var v T
 			err := json.Unmarshal(in, &v)
@@ -251,11 +258,35 @@ type ESLEntry struct {
 	Data  []byte `json:"data"`
 }
 
+// MarshalYAML marshals ESL entries to YAML.
+func (e ESLEntry) MarshalYAML() (any, error) {
+	return struct {
+		Owner string
+		Data  string
+	}{
+		Owner: e.Owner,
+		Data:  base64.StdEncoding.EncodeToString(e.Data),
+	}, nil
+}
+
 // ESLNode represents a collection of ESL entries sharing a type and a header.
 type ESLNode struct {
 	Type    string     `json:"type"`
 	Header  []byte     `json:"header,omitempty"`
 	Entries []ESLEntry `json:"entries"`
+}
+
+// MarshalYAML marshals ESL nodes to YAML.
+func (e ESLNode) MarshalYAML() (any, error) {
+	return struct {
+		Type    string
+		Header  string `yaml:",omitempty"`
+		Entries []ESLEntry
+	}{
+		Type:    e.Type,
+		Header:  base64.StdEncoding.EncodeToString(e.Header),
+		Entries: e.Entries,
+	}, nil
 }
 
 // ESL represents an EFI Signature List.

@@ -38,10 +38,8 @@ import (
 	"github.com/lxc/incus/v7/shared/util"
 )
 
-type imageColumn struct {
-	Name string
-	Data func(api.Image) string
-}
+// fingerprintRegexp matches a full or partial image fingerprint.
+var fingerprintRegexp = regexp.MustCompile("^[0-9a-f]{1,64}$")
 
 type cmdImage struct {
 	global *cmdGlobal
@@ -102,7 +100,7 @@ hash or alias name (if one is set).`,
 	cmd.AddCommand(imageInfoCmd.command())
 
 	// List
-	imageListCmd := cmdImageList{global: c.global, image: c}
+	imageListCmd := cmdImageList{global: c.global, image: c, lister: &listable[api.Image]{global: c.global}}
 	cmd.AddCommand(imageListCmd.command())
 
 	// Refresh
@@ -569,26 +567,34 @@ func (c *cmdImageExport) run(cmd *cobra.Command, args []string) error {
 
 	fingerprint := c.image.dereferenceAlias(remoteServer, imageType, imageName)
 
+	// The fingerprint names the local files, don't take a path from the server.
+	if !fingerprintRegexp.MatchString(fingerprint) {
+		return fmt.Errorf(i18n.G("Invalid image fingerprint %q"), fingerprint)
+	}
+
 	// Default target is current directory
 	targetMeta := fingerprint
+	create := createLocalFile
 	if hasTarget {
 		if internalUtil.IsDir(target) {
 			targetMeta = filepath.Join(target, targetMeta)
 		} else {
+			// Only a path picked by the user may be a symlink to somewhere else.
 			targetMeta = target
+			create = os.OpenFile
 		}
 	}
 	targetRootfs := targetMeta + ".root"
 
 	// Prepare the files
-	dest, err := os.Create(targetMeta)
+	dest, err := create(targetMeta, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
 	if err != nil {
 		return err
 	}
 
 	defer logger.WarnOnError(dest.Close, "Failed to close file")
 
-	destRootfs, err := os.Create(targetRootfs)
+	destRootfs, err := create(targetRootfs, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
 	if err != nil {
 		return err
 	}
@@ -1041,9 +1047,8 @@ func (c *cmdImageInfo) run(cmd *cobra.Command, args []string) error {
 type cmdImageList struct {
 	global *cmdGlobal
 	image  *cmdImage
+	lister *listable[api.Image]
 
-	flagFormat      string
-	flagColumns     string
 	flagAllProjects bool
 }
 
@@ -1058,37 +1063,26 @@ func (c *cmdImageList) command() *cobra.Command {
 		`List images
 
 Filters may be of the <key>=<value> form for property based filtering,
-or part of the image hash or part of the image alias name.
-
-The -c option takes a (optionally comma-separated) list of arguments
-that control which image attributes to output when displaying in table
-or csv format.
-
-Default column layout is: lfpdasu
-
-Column shorthand chars:
-    l - Shortest image alias (and optionally number of other aliases)
-    L - Newline-separated list of all image aliases
-    f - Fingerprint (short)
-    F - Fingerprint (long)
-    p - Whether image is public
-    d - Description
-    e - Project
-    a - Architecture
-    s - Size
-    u - Upload date
-    t - Type
-
-Custom columns are defined with "properties:key", e.g. "properties:os"`,
+or part of the image hash or part of the image alias name.`,
 	))
 
-	cli.AddStringFlag(cmd.Flags(), &c.flagColumns, "columns|c", defaultImagesColumns, "", i18n.G("Columns"))
-	cli.AddStringFlag(cmd.Flags(), &c.flagFormat, "format|f", c.global.defaultListFormat(), "", i18n.G(`Format (csv|json|table|yaml|compact|markdown), use suffix ",noheader" to disable headers and ",header" to enable it if missing, e.g. csv,header`))
 	cli.AddBoolFlag(cmd.Flags(), &c.flagAllProjects, "all-projects", i18n.G("Display images from all projects"))
 
-	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		return cli.ValidateFlagFormatForListOutput(cmd.Flag("format").Value.String())
-	}
+	c.lister.init(cmd, "lfpdatsu", map[rune]listColumn[api.Image]{
+		'a': {i18n.G("ARCHITECTURE"), i18n.G("Architecture"), c.architectureColumnData},
+		'd': {i18n.G("DESCRIPTION"), i18n.G("Description"), c.descriptionColumnData},
+		'e': {i18n.G("PROJECT"), i18n.G("Project"), c.projectColumnData},
+		'f': {i18n.G("FINGERPRINT"), i18n.G("Fingerprint (short)"), c.fingerprintColumnData},
+		'F': {i18n.G("FINGERPRINT"), i18n.G("Fingerprint (long)"), c.fingerprintFullColumnData},
+		'l': {i18n.G("ALIAS"), i18n.G("Shortest image alias and whether there are more"), c.aliasColumnData},
+		'L': {i18n.G("ALIASES"), i18n.G("List of all image aliases"), c.aliasesColumnData},
+		'p': {i18n.G("PUBLIC"), i18n.G("Whether image is public"), c.publicColumnData},
+		's': {i18n.G("SIZE"), i18n.G("Size"), c.sizeColumnData},
+		't': {i18n.G("TYPE"), i18n.G("Type"), c.typeColumnData},
+		'u': {i18n.G("UPLOAD DATE"), i18n.G("Upload date"), c.uploadDateColumnData},
+	}, projectToggle)
+
+	c.lister.addHook(imageListHook, i18n.G("Custom columns can be defined with “properties:<key>”, e.g. “properties:os”."))
 
 	cmd.RunE = c.run
 
@@ -1103,62 +1097,17 @@ Custom columns are defined with "properties:key", e.g. "properties:os"`,
 	return cmd
 }
 
-const (
-	defaultImagesColumns            = "lfpdatsu"
-	defaultImagesColumnsAllProjects = "elfpdatsu"
-)
-
-func (c *cmdImageList) parseColumns() ([]imageColumn, error) {
-	columnsShorthandMap := map[rune]imageColumn{
-		'a': {i18n.G("ARCHITECTURE"), c.architectureColumnData},
-		'd': {i18n.G("DESCRIPTION"), c.descriptionColumnData},
-		'e': {i18n.G("PROJECT"), c.projectColumnData},
-		'f': {i18n.G("FINGERPRINT"), c.fingerprintColumnData},
-		'F': {i18n.G("FINGERPRINT"), c.fingerprintFullColumnData},
-		'l': {i18n.G("ALIAS"), c.aliasColumnData},
-		'L': {i18n.G("ALIASES"), c.aliasesColumnData},
-		'p': {i18n.G("PUBLIC"), c.publicColumnData},
-		's': {i18n.G("SIZE"), c.sizeColumnData},
-		't': {i18n.G("TYPE"), c.typeColumnData},
-		'u': {i18n.G("UPLOAD DATE"), c.uploadDateColumnData},
+func imageListHook(columnEntry string) (listColumn[api.Image], bool, error) {
+	key, ok := strings.CutPrefix(columnEntry, "properties:")
+	if !ok {
+		return listColumn[api.Image]{}, false, nil
 	}
 
-	columnList := strings.Split(c.flagColumns, ",")
-
-	columns := []imageColumn{}
-
-	for _, columnEntry := range columnList {
-		if columnEntry == "" {
-			return nil, fmt.Errorf(i18n.G("Empty column entry (redundant, leading or trailing command) in '%s'"), c.flagColumns)
-		}
-
-		key, ok := strings.CutPrefix(columnEntry, "properties:")
-		if ok {
-			if key == "" {
-				return nil, fmt.Errorf(i18n.G("Empty property name in '%s'"), columnEntry)
-			}
-
-			columns = append(columns, imageColumn{
-				Name: strings.ToUpper(key),
-				Data: func(image api.Image) string {
-					return image.Properties[key]
-				},
-			})
-
-			continue
-		}
-
-		for _, columnRune := range columnEntry {
-			column, ok := columnsShorthandMap[columnRune]
-			if !ok {
-				return nil, fmt.Errorf(i18n.G("Unknown column shorthand char '%c' in '%s'"), columnRune, columnEntry)
-			}
-
-			columns = append(columns, column)
-		}
+	if key == "" {
+		return listColumn[api.Image]{}, false, fmt.Errorf(i18n.G("Empty property name in '%s'"), columnEntry)
 	}
 
-	return columns, nil
+	return listColumn[api.Image]{header: strings.ToUpper(key), handler: func(image api.Image) string { return image.Properties[key] }}, true, nil
 }
 
 func (c *cmdImageList) aliasColumnData(image api.Image) string {
@@ -1333,18 +1282,16 @@ func (c *cmdImageList) run(cmd *cobra.Command, args []string) error {
 
 	filters := parsed[1].StringList
 
-	remoteServer, err := c.global.conf.GetImageServer(remoteName)
+	if c.global.flagProject != "" && c.flagAllProjects {
+		return errors.New(i18n.G("Can't specify --project with --all-projects"))
+	}
+
+	err = c.lister.toggle(projectToggle, c.flagAllProjects)
 	if err != nil {
 		return err
 	}
 
-	// Add project column if --all-projects flag specified and no -c was passed.
-	if c.flagAllProjects && c.flagColumns == defaultImagesColumns {
-		c.flagColumns = defaultImagesColumnsAllProjects
-	}
-
-	// Process the columns
-	columns, err := c.parseColumns()
+	remoteServer, err := c.global.conf.GetImageServer(remoteName)
 	if err != nil {
 		return err
 	}
@@ -1352,7 +1299,7 @@ func (c *cmdImageList) run(cmd *cobra.Command, args []string) error {
 	serverFilters, clientFilters := getServerSupportedFilters(filters, []string{}, false)
 	serverFilters = prepareImageServerFilters(serverFilters, api.Image{})
 
-	var allImages, images []api.Image
+	var allImages []api.Image
 	if c.flagAllProjects {
 		allImages, err = remoteServer.GetImagesAllProjectsWithFilter(serverFilters)
 		if err != nil {
@@ -1375,39 +1322,20 @@ func (c *cmdImageList) run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	data := [][]string{}
+	images := []api.Image{}
 	for _, image := range allImages {
 		if !c.imageShouldShow(clientFilters, &image) {
 			continue
 		}
 
 		images = append(images, image)
-
-		row := []string{}
-		for _, column := range columns {
-			row = append(row, column.Data(image))
-		}
-
-		data = append(data, row)
 	}
 
-	if len(data) == 0 {
+	if len(images) == 0 {
 		u.HintMissingSpace(args, i18n.G("No matching image found"))
 	}
 
-	sort.Sort(cli.StringList(data))
-
-	rawData := make([]*api.Image, len(images))
-	for i := range images {
-		rawData[i] = &images[i]
-	}
-
-	headers := []string{}
-	for _, column := range columns {
-		headers = append(headers, column.Name)
-	}
-
-	return cli.RenderTable(os.Stdout, c.flagFormat, headers, data, rawData)
+	return c.lister.run(images)
 }
 
 // Refresh.
@@ -1760,6 +1688,8 @@ func prepareImageServerFilters(filters []string, i any) []string {
 type cmdImageGenerateMetadata struct {
 	global *cmdGlobal
 	image  *cmdImage
+
+	flagOptions []string
 }
 
 var cmdImageGenerateMetadataUsage = u.Usage{u.Target(u.Path)}
@@ -1773,13 +1703,17 @@ func (c *cmdImageGenerateMetadata) command() *cobra.Command {
 
 This command produces an incus.tar.xz tarball for use during import with an existing QCOW2 or squashfs disk image.
 
-This command will prompt for all of the metadata tarball fields:
- - Operating system name
- - Release
- - Variant
- - Architecture
- - Description
+This command will prompt for any of the metadata tarball fields not passed with --option:
+ - os (Operating system name)
+ - release (Release name)
+ - variant (Variant name)
+ - architecture (Architecture name)
+ - description (Description)
+
+Any other key passed with --option is written to the metadata as is, e.g. requirements.cdrom_agent=true.
 `))
+	cli.AddStringArrayFlag(cmd.Flags(), &c.flagOptions, "option|o", i18n.G("Set a metadata property (key=value, may be passed multiple times)"))
+
 	cmd.RunE = c.run
 
 	return cmd
@@ -1804,6 +1738,17 @@ func (c *cmdImageGenerateMetadata) run(cmd *cobra.Command, args []string) error 
 
 	defer logger.WarnOnError(metaFile.Close, "Failed to close file")
 
+	// Collect the supplied properties.
+	properties := map[string]string{}
+	for _, option := range c.flagOptions {
+		key, value, found := strings.Cut(option, "=")
+		if !found || key == "" {
+			return fmt.Errorf(i18n.G("Invalid option %q, expected key=value"), option)
+		}
+
+		properties[key] = value
+	}
+
 	// Generate the metadata.
 	timestamp := time.Now().UTC()
 	metadata := api.ImageMetadata{
@@ -1812,32 +1757,41 @@ func (c *cmdImageGenerateMetadata) run(cmd *cobra.Command, args []string) error 
 	}
 
 	// Question - os
-	metaOS, err := asker.AskString("Operating system name: ", "", nil)
-	if err != nil {
-		return err
+	metaOS, ok := properties["os"]
+	if !ok {
+		metaOS, err = asker.AskString("Operating system name: ", "", nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	metadata.Properties["os"] = metaOS
 
 	// Question - release
-	metaRelease, err := asker.AskString("Release name: ", "", nil)
-	if err != nil {
-		return err
+	metaRelease, ok := properties["release"]
+	if !ok {
+		metaRelease, err = asker.AskString("Release name: ", "", nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	metadata.Properties["release"] = metaRelease
 
 	// Question - variant
-	metaVariant, err := asker.AskString("Variant name [default=\"default\"]: ", "default", nil)
-	if err != nil {
-		return err
+	metaVariant, ok := properties["variant"]
+	if !ok {
+		metaVariant, err = asker.AskString("Variant name [default=\"default\"]: ", "default", nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	metadata.Properties["variant"] = metaVariant
 
 	// Question - architecture
 	var incusArch string
-	metaArchitecture, err := asker.AskString("Architecture name: ", "", func(value string) error {
+	checkArchitecture := func(value string) error {
 		id, err := osarch.ArchitectureID(value)
 		if err != nil {
 			return err
@@ -1849,9 +1803,19 @@ func (c *cmdImageGenerateMetadata) run(cmd *cobra.Command, args []string) error 
 		}
 
 		return nil
-	})
-	if err != nil {
-		return err
+	}
+
+	metaArchitecture, ok := properties["architecture"]
+	if ok {
+		err = checkArchitecture(metaArchitecture)
+		if err != nil {
+			return err
+		}
+	} else {
+		metaArchitecture, err = asker.AskString("Architecture name: ", "", checkArchitecture)
+		if err != nil {
+			return err
+		}
 	}
 
 	metadata.Properties["architecture"] = metaArchitecture
@@ -1859,12 +1823,20 @@ func (c *cmdImageGenerateMetadata) run(cmd *cobra.Command, args []string) error 
 
 	// Question - description
 	defaultDescription := fmt.Sprintf("%s %s (%s) (%s) (%s)", metaOS, metaRelease, metaVariant, metaArchitecture, timestamp.Format("200601021504"))
-	metaDescription, err := asker.AskString(fmt.Sprintf("Description [default=\"%s\"]: ", defaultDescription), defaultDescription, nil)
-	if err != nil {
-		return err
+	metaDescription, ok := properties["description"]
+	if !ok {
+		metaDescription, err = asker.AskString(fmt.Sprintf("Description [default=\"%s\"]: ", defaultDescription), defaultDescription, nil)
+		if err != nil {
+			return err
+		}
 	}
 
 	metadata.Properties["description"] = metaDescription
+
+	// Copy any other supplied property as is.
+	for key, value := range properties {
+		metadata.Properties[key] = value
+	}
 
 	// Generate YAML.
 	body, err := yaml.Dump(&metadata, yaml.WithV2Defaults())

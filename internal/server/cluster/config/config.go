@@ -537,7 +537,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: HMAC key for External Account Binding
-	"acme.eab.hmac": {},
+	"acme.eab.hmac": {Hidden: true},
 
 	// gendoc:generate(entity=server, group=acme, key=acme.agree_tos)
 	//
@@ -573,7 +573,7 @@ var ConfigSchema = config.Schema{
 	//  scope: global
 	//  defaultdesc: ``
 	//  shortdesc: Environment variables to set during the challenge (used by DNS-01)
-	"acme.provider.environment": {Type: config.String, Default: ""},
+	"acme.provider.environment": {Hidden: true, Type: config.String, Default: ""},
 
 	// gendoc:generate(entity=server, group=acme, key=acme.provider.resolvers)
 	// DNS resolvers to use for performing (recursive) `CNAME` resolving and apex domain determination during DNS-01 challenge.
@@ -644,7 +644,7 @@ var ConfigSchema = config.Schema{
 	// type: string
 	// scope: global
 	// shortdesc: API token of the OpenFGA server
-	"authorization.openfga.api.token": {},
+	"authorization.openfga.api.token": {Hidden: true},
 
 	// gendoc:generate(entity=server, group=authorization, key=authorization.openfga.api.url)
 	//
@@ -758,7 +758,8 @@ var ConfigSchema = config.Schema{
 	"cluster.max_standby": {Type: config.Int64, Default: "2", Validator: maxStandByValidator},
 
 	// gendoc:generate(entity=server, group=cluster, key=cluster.rebalance.batch)
-	//
+	// Only virtual machines that can be live-migrated are moved.
+	// A re-balancing run stops once this number of instances has been moved.
 	// ---
 	//  type: integer
 	//  scope: global
@@ -767,7 +768,8 @@ var ConfigSchema = config.Schema{
 	"cluster.rebalance.batch": {Type: config.Int64, Default: "1"},
 
 	// gendoc:generate(entity=server, group=cluster, key=cluster.rebalance.cooldown)
-	//
+	// An instance moved by a re-balancing run is not considered again until this amount of time has passed.
+	// The value is a sequence of space-separated `<integer><unit>` fields, with the unit being one of `S`, `M`, `H`, `d`, `w`, `m` or `y`.
 	// ---
 	//  type: string
 	//  scope: global
@@ -776,7 +778,8 @@ var ConfigSchema = config.Schema{
 	"cluster.rebalance.cooldown": {Type: config.String, Default: "6H", Validator: validate.Optional(expiryValidator)},
 
 	// gendoc:generate(entity=server, group=cluster, key=cluster.rebalance.interval)
-	//
+	// On every run, the cluster leader scores each online cluster member by averaging its memory usage and its 1-minute load average relative to its CPU count, both as percentages.
+	// Members are compared per CPU architecture, and virtual machines are live-migrated from the most loaded member to less loaded ones.
 	// ---
 	//  type: integer
 	//  scope: global
@@ -785,7 +788,8 @@ var ConfigSchema = config.Schema{
 	"cluster.rebalance.interval": {Type: config.Int64, Default: "0"},
 
 	// gendoc:generate(entity=server, group=cluster, key=cluster.rebalance.threshold)
-	//
+	// The difference is the gap between the scores of the most and least loaded servers, as a percentage of the score of the most loaded one.
+	// This must be a number between `10` and `100`.
 	// ---
 	//  type: integer
 	//  scope: global
@@ -865,7 +869,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: HTTP proxy to use
-	"core.proxy_http": {},
+	"core.proxy_http": {Hidden: true},
 
 	// gendoc:generate(entity=server, group=core, key=core.proxy_https)
 	// If this option is not specified, the daemon falls back to the `HTTPS_PROXY` environment variable (if set).
@@ -873,7 +877,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: HTTPS proxy to use
-	"core.proxy_https": {},
+	"core.proxy_https": {Hidden: true},
 
 	// gendoc:generate(entity=server, group=core, key=core.proxy_ignore_hosts)
 	// Specify this option in a similar format to `NO_PROXY` (for example, `1.2.3.4,1.2.3.5`)
@@ -1036,7 +1040,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: Private key for the TPM platform CA certificate (PEM private key)
-	"instances.tpm.platform_key": {Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
+	"instances.tpm.platform_key": {Hidden: true, Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
 
 	// gendoc:generate(entity=server, group=loki, key=loki.auth.username)
 	//
@@ -1052,7 +1056,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: Password used for Loki authentication
-	"loki.auth.password": {Deprecated: "Use 'logging.*.target.password' instead"},
+	"loki.auth.password": {Hidden: true, Deprecated: "Use 'logging.*.target.password' instead"},
 
 	// gendoc:generate(entity=server, group=loki, key=loki.api.ca_cert)
 	//
@@ -1203,7 +1207,7 @@ var ConfigSchema = config.Schema{
 	//  scope: global
 	//  defaultdesc: Content of `/etc/ovn/key_host` if present
 	//  shortdesc: OVN SSL client key (PEM private key)
-	"network.ovn.client_key": {Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
+	"network.ovn.client_key": {Hidden: true, Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
 
 	// gendoc:generate(entity=server, group=miscellaneous, key=storage.linstor.controller_connection)
 	//
@@ -1235,7 +1239,7 @@ var ConfigSchema = config.Schema{
 	//  type: string
 	//  scope: global
 	//  shortdesc: LINSTOR SSL client key (PEM private key)
-	"storage.linstor.client_key": {Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
+	"storage.linstor.client_key": {Hidden: true, Validator: validate.Optional(validate.IsPEM(false, "PRIVATE KEY", ".* PRIVATE KEY"))},
 }
 
 func expiryValidator(value string) error {

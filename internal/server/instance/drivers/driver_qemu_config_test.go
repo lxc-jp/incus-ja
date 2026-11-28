@@ -18,7 +18,13 @@ func TestQemuConfigTemplates(t *testing.T) {
 
 	runTest := func(expected string, sections []cfg.Section) {
 		t.Run(expected, func(t *testing.T) {
-			actual := normalize(qemuStringifyCfg(sections...).String())
+			sb, err := qemuStringifyCfg(sections...)
+			if err != nil {
+				t.Errorf("Unexpected error: %v", err)
+				return
+			}
+
+			actual := normalize(sb.String())
 			expected = normalize(expected)
 			if actual != expected {
 				t.Errorf("Expected: %s. Got: %s", expected, actual)
@@ -865,7 +871,7 @@ func TestQemuConfigTemplates(t *testing.T) {
 			opts     qemuDriveFirmwareOpts
 			expected string
 		}{{
-			qemuDriveFirmwareOpts{"/tmp/ovmf.fd", "/tmp/settings.fd"},
+			qemuDriveFirmwareOpts{"/tmp/ovmf.fd", []int{4, 5}},
 			`# Firmware (read only)
 			[drive]
 			file = "/tmp/ovmf.fd"
@@ -874,14 +880,24 @@ func TestQemuConfigTemplates(t *testing.T) {
 			readonly = "on"
 			unit = "0"
 
+			# Firmware settings file descriptor
+			[add-fd]
+			fd = "4"
+			set = "0"
+
+			# Firmware settings file descriptor
+			[add-fd]
+			fd = "5"
+			set = "0"
+
 			# Firmware settings (writable)
 			[drive]
-			file = "/tmp/settings.fd"
+			file = "/dev/fdset/0"
 			format = "raw"
 			if = "pflash"
 			unit = "1"`,
 		}, {
-			qemuDriveFirmwareOpts{"/tmp/ovmf.amdsev.fd", ""},
+			qemuDriveFirmwareOpts{"/tmp/ovmf.amdsev.fd", nil},
 			`# Firmware (read only)
 			[drive]
 			file = "/tmp/ovmf.amdsev.fd"
@@ -1715,7 +1731,7 @@ func TestQemuConfigTemplates(t *testing.T) {
 				key3 = "value3"`,
 		}}
 		for _, tc := range testCases {
-			overridden, err := qemuRawCfgOverride(tc.cfg, tc.overrides)
+			overridden, err := qemuRawCfgOverride(tc.cfg, tc.overrides, false, false)
 			if err != nil {
 				t.Error(err)
 			}

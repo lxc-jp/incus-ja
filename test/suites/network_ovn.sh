@@ -214,6 +214,16 @@ test_network_ovn_basic() {
     ovn-nbctl --bare --format=csv --column=port_security find logical_switch_port | grep -xF "$(incus config get u4 volatile.eth0.hwaddr) 0.0.0.0"
     incus delete -f u4
 
+    # A second record of the same instance, as made by near-live migration, leaves its port alone.
+    U3_PORT="$(ovn-nbctl --bare --column=name list logical_switch_port | grep -F "$(incus config get u3 volatile.uuid)-eth0")"
+    incus export u3 "${TEST_DIR}/u3.tar.gz"
+    incus import "${TEST_DIR}/u3.tar.gz" u3-copy
+    rm "${TEST_DIR}/u3.tar.gz"
+    ovn-nbctl get logical_switch_port "${U3_PORT}" enabled | grep -xF true
+    incus delete u3-copy
+    ovn-nbctl get logical_switch_port "${U3_PORT}" enabled | grep -xF true
+    network_ovn_wait_ping u3 -- ping -c1 -4 -w5 "${U2_IPV4}"
+
     # Check sticky DHCPv4 allocations, so that when deleting an instance with a lower dynamic IP that restarting a
     # later instance doesn't cause it to be allocated the (now available) lower IP and instead it should keep the
     # IP it was already allocated. Also check that the newly launched instance that replaces the deleted one claims
@@ -464,6 +474,14 @@ test_network_ovn_basic() {
 
     # Look for DHCP options mentioning our testdhcp domain name, there should be two.
     ovn-nbctl --format=csv --no-headings --data=bare --colum=_uuid,options find dhcp_options | grep -cF testdhcp | grep -xF 2
+
+    # Check "none" stops the domain and the search list from being advertised (other networks keep theirs).
+    ovnNetID=$(incus admin sql global "SELECT id FROM networks WHERE name='ovn-virtual-network' AND project_id=(SELECT id FROM projects WHERE name='testovn')" | grep -Po '\d+')
+    incus network set ovn-virtual-network dns.domain=none --project testovn
+    ovn-nbctl --format=csv --no-headings --data=bare --colum=_uuid,options find dhcp_options "external_ids:incus_switch=incus-net${ovnNetID}-ls-int" | grep -cF domain | grep -xF 0
+    incus network set ovn-virtual-network dns.domain=testdhcp dns.search=none --project testovn
+    ovn-nbctl --format=csv --no-headings --data=bare --colum=_uuid,options find dhcp_options "external_ids:incus_switch=incus-net${ovnNetID}-ls-int" | grep -cF domain_search | grep -xF 0
+    incus network unset ovn-virtual-network dns.search --project testovn
 
     # Only enable IPv6 DHCP.
     incus init "${instanceImage}" u1 --project testovn -s "${poolName}"
@@ -755,6 +773,16 @@ test_network_ovn_basic() {
 
     incus network delete ovn-virtual-child
 
+    # A network shared into a restricted project can be the parent of that project's own networks.
+    incus project create ovn-shared -c features.networks=true -c restricted=true -c restricted.networks.access=ovn-virtual-network
+    incus network create ovn-shared-child --project ovn-shared --type=ovn parent=ovn-virtual-network ipv4.address=10.10.203.1/24 ipv4.nat=true ipv6.address=none
+    incus network show ovn-virtual-network | grep -F "/1.0/networks/ovn-shared-child?project=ovn-shared"
+    ! incus network create ovn-shared-child2 --project ovn-shared --type=ovn parent=ovn-virtual-network ipv4.address=10.10.203.1/24 ipv6.address=none || false # Overlaps the sibling.
+    ! incus project unset ovn-shared restricted.networks.access || false # The parent must stay shared.
+    ! incus project set ovn-shared restricted=false || false
+    incus network delete ovn-shared-child --project ovn-shared
+    incus project delete ovn-shared
+
     # Remove external SNAT address and check normal SNAT operation returns connectivity.
     incus network unset ovn-virtual-network ipv4.nat.address
     incus network unset ovn-virtual-network ipv6.nat.address
@@ -828,7 +856,7 @@ test_network_ovn_forward() {
     # Check basic forward default target address can be set (to non-existent target address).
     incus network forward set ovn-virtual-network 192.0.2.1 target_address="${ip4AddressPrefix}.2"
     incus network forward set ovn-virtual-network 2001:db8:1:2::1  target_address="${ip6AddressPrefix}::2"
-    ovn-nbctl list load_balancer | grep -cF name | grep -xF 0
+    ovn-nbctl list load_balancer | grep -cF name | grep -xF 2
     ovn-nbctl --bare --columns=type find nat type=dnat | grep -cF dnat | grep -xF 2
     incus network forward delete ovn-virtual-network 192.0.2.1
     incus network forward delete ovn-virtual-network 2001:db8:1:2::1
@@ -838,7 +866,7 @@ test_network_ovn_forward() {
     # Check basic forward can be created with target address (to non-existent target address).
     incus network forward create ovn-virtual-network 192.0.2.1 target_address="${ip4AddressPrefix}.2"
     incus network forward create ovn-virtual-network 2001:db8:1:2::1 target_address="${ip6AddressPrefix}::2"
-    ovn-nbctl list load_balancer | grep -cF name | grep -xF 0
+    ovn-nbctl list load_balancer | grep -cF name | grep -xF 2
     ovn-nbctl --bare --columns=type find nat type=dnat | grep -cF dnat | grep -xF 2
 
     # Check duplicate forwards cannot be created.
@@ -885,10 +913,10 @@ test_network_ovn_forward() {
     ! incus network set ovn-virtual-network2 ipv6.address=2001:db8:1:3::1/64 || false
 
     # Check network forwards are removed when network is removed.
-    ovn-nbctl list load_balancer | grep -cF name | grep -xF 0
+    ovn-nbctl list load_balancer | grep -cF name | grep -xF 4
     ovn-nbctl --bare --columns=type find nat type=dnat | grep -cF dnat | grep -xF 4
     incus network delete ovn-virtual-network2
-    ovn-nbctl list load_balancer | grep -cF name | grep -xF 0
+    ovn-nbctl list load_balancer | grep -cF name | grep -xF 2
     ovn-nbctl --bare --columns=type find nat type=dnat | grep -cF dnat | grep -xF 2
 
     # Create instance connected to ovn-virtual-network.
@@ -914,6 +942,10 @@ test_network_ovn_forward() {
     # Relies on static route (above) rather than neighbour adverts see https://github.com/ovn-org/ovn/issues/124
     ping -c1 -4 -w5 192.0.2.1
     ping -c1 -6 -w5 2001:db8:1:2::1
+
+    # Check the target can reach its own forward address (hairpin).
+    incus exec u1 -- ping -c1 -4 -w5 192.0.2.1
+    incus exec u1 -- ping -c1 -6 -w5 2001:db8:1:2::1
 
     # Check DNS TCP forwarding using default target rule.
     incus exec u1 -- systemctl mask dnsmasq
@@ -1490,7 +1522,7 @@ test_network_ovn_peering() {
     ovn2IPv6="$(incus network get ovn2 volatile.network.ipv6.address --project=prj-ovn2)"
 
     ip a add "${ovn1NICIPv4}/32" dev incusbr0
-    ip a add "${ovn1NICIPv6}/128" dev incusbr0
+    ip a add "${ovn1NICIPv6}/128" dev incusbr0 nodad
     ip -4 r add "${ovn2NICIPv4}/32" via "${ovn2IPv4}" dev incusbr0 src "${ovn1NICIPv4}"
     ip -6 r add "${ovn2NICIPv6}/128" via "${ovn2IPv6}" dev incusbr0 src "${ovn1NICIPv6}"
 
@@ -1597,26 +1629,84 @@ test_network_ovn_cluster_retry() {
     INCUS_ONE_DIR=$(mktemp -d -p "${TEST_DIR}" XXX)
     chmod +x "${INCUS_ONE_DIR}"
     ns1="${prefix}1"
-    spawn_incus_and_bootstrap_cluster "${ns1}" "${bridge}" "${INCUS_ONE_DIR}"
+    spawn_incus_and_bootstrap_cluster "${ns1}" "${bridge}" "${INCUS_ONE_DIR}" "${INCUS_BACKEND}"
     cert=$(sed ':a;N;$!ba;s/\n/\n\n/g' "${INCUS_ONE_DIR}/cluster.crt")
 
     setup_clustering_netns 2
     INCUS_TWO_DIR=$(mktemp -d -p "${TEST_DIR}" XXX)
     chmod +x "${INCUS_TWO_DIR}"
     ns2="${prefix}2"
-    spawn_incus_and_join_cluster "${ns2}" "${bridge}" "${cert}" 2 1 "${INCUS_TWO_DIR}" "${INCUS_ONE_DIR}"
+    spawn_incus_and_join_cluster "${ns2}" "${bridge}" "${cert}" 2 1 "${INCUS_TWO_DIR}" "${INCUS_ONE_DIR}" "${INCUS_BACKEND}"
 
     setup_clustering_netns 3
     INCUS_THREE_DIR=$(mktemp -d -p "${TEST_DIR}" XXX)
     chmod +x "${INCUS_THREE_DIR}"
     ns3="${prefix}3"
-    spawn_incus_and_join_cluster "${ns3}" "${bridge}" "${cert}" 3 1 "${INCUS_THREE_DIR}" "${INCUS_ONE_DIR}"
+    spawn_incus_and_join_cluster "${ns3}" "${bridge}" "${cert}" 3 1 "${INCUS_THREE_DIR}" "${INCUS_ONE_DIR}" "${INCUS_BACKEND}"
+
+    # New OVN network and uplink for load balancers and forwards.
+    uplink="${prefix}up"
+    ovnnet="${prefix}lst"
+    for member in node1 node2 node3; do
+        INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${uplink}" --type=bridge --target="${member}"
+    done
+
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${uplink}" --type=bridge ipv4.address=10.10.10.1/24 ipv4.nat=false ipv4.dhcp.ranges=10.10.10.2-10.10.10.199 ipv4.ovn.ranges=10.10.10.200-10.10.10.254 ipv4.routes=198.51.100.0/24 ipv6.address=none
+
+    # Have their sysfs member can't see a new uplink OVS bridge appear in host: create it for them.
+    uplink_id=$(INCUS_DIR="${INCUS_ONE_DIR}" incus admin sql global "SELECT id FROM networks WHERE name='${uplink}'" --format=csv)
+    ovs-vsctl --if-exists del-br "incusovn${uplink_id}" -- add-br "incusovn${uplink_id}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${ovnnet}" --type=ovn network="${uplink}" ipv4.address=10.10.11.1/24 ipv4.nat=true ipv6.address=none
+
+    # Create a second parent and a child network so we can test reparenting when a member is down.
+    parent2="${prefix}p2"
+    child="${prefix}ch"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${parent2}" --type=ovn network="${uplink}" ipv4.address=10.10.12.1/24 ipv4.nat=true ipv6.address=none
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${child}" --type=ovn parent="${ovnnet}" ipv4.address=198.51.100.129/25 ipv4.nat=false ipv6.address=none
+    parent2_id=$(INCUS_DIR="${INCUS_ONE_DIR}" incus admin sql global "SELECT id FROM networks WHERE name='${parent2}'" --format=csv)
+    child_id=$(INCUS_DIR="${INCUS_ONE_DIR}" incus admin sql global "SELECT id FROM networks WHERE name='${child}'" --format=csv)
+
+    # Unpack the test image on the third member, its image volume is left behind while offline.
+    INCUS_DIR="${INCUS_ONE_DIR}" ensure_import_testimage
+    INCUS_DIR="${INCUS_ONE_DIR}" incus init testimage c-img --target node3 --no-profiles -s data
+    INCUS_DIR="${INCUS_ONE_DIR}" incus delete c-img
+    if [ "${INCUS_BACKEND}" != "dir" ]; then
+        INCUS_DIR="${INCUS_ONE_DIR}" incus storage volume list data type=image -c tnL --format csv | grep -c ",node3$" | grep -xF 1
+    fi
 
     # Shutdown the third member and wait for it to be detected as offline.
     INCUS_DIR="${INCUS_ONE_DIR}" incus config set cluster.offline_threshold 11
     INCUS_DIR="${INCUS_THREE_DIR}" incus admin shutdown
     sleep 12
     INCUS_DIR="${INCUS_ONE_DIR}" incus cluster show node3 | grep -q "status: Offline"
+
+    # Creation, Deletion and Update for forwards and load balancers work while a member is offline.
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network forward create "${ovnnet}" 198.51.100.1 target_address=10.10.11.2
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network forward set "${ovnnet}" 198.51.100.1 target_address=10.10.11.3
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network forward create "${ovnnet}" 198.51.100.2
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network forward delete "${ovnnet}" 198.51.100.2
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer create "${ovnnet}" 198.51.100.3
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer backend add "${ovnnet}" 198.51.100.3 b1 10.10.11.2
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer port add "${ovnnet}" 198.51.100.3 tcp 80 b1
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer create "${ovnnet}" 198.51.100.4
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer delete "${ovnnet}" 198.51.100.4
+    ovn-nbctl --bare --columns=vips list load_balancer | tr -d '"' | grep -xF "198.51.100.1=10.10.11.3"
+    ovn-nbctl --bare --columns=vips list load_balancer | tr -d '"' | grep -xF "198.51.100.3:80=10.10.11.2:80"
+
+    # OVN network updates but uplink settings work when a member is down.
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network set "${ovnnet}" dns.domain=offline.test
+    ovn-nbctl --bare --columns=options list dhcp_options | grep -F 'domain_name="offline.test"'
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network set "${ovnnet}" network=none 2>&1 | grep -q "is down"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network get "${ovnnet}" network | grep -xF "${uplink}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network set "${child}" parent="${parent2}"
+    [ "$(ovn-nbctl --bare --columns=name list logical_router_port | grep -E "lrp-int-net${child_id}$")" = "incus-net${parent2_id}-lr-lrp-int-net${child_id}" ]
+
+    # Image deletion and lease or ACL log collection skip the offline member.
+    INCUS_DIR="${INCUS_ONE_DIR}" incus image delete testimage
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network list-leases "${uplink}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network acl create "${prefix}acl"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network acl show-log "${prefix}acl"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network acl delete "${prefix}acl"
 
     # Creation fails while a member is offline and leaves the network errored.
     net="${bridge}-ovn"
@@ -1632,6 +1722,29 @@ test_network_ovn_cluster_retry() {
 
     # Once the member is back, retrying completes the creation with the stored config.
     respawn_incus_cluster_member "${ns3}" "${INCUS_THREE_DIR}"
+
+    # The restarted member prunes the image volume of the deleted image.
+    for _ in $(seq 30); do
+        if [ "$(INCUS_DIR="${INCUS_THREE_DIR}" incus storage volume list data type=image -c tnL --format csv | grep -c ",node3$")" = "0" ]; then
+            break
+        fi
+
+        sleep 1
+    done
+
+    INCUS_DIR="${INCUS_THREE_DIR}" incus storage volume list data type=image -c tnL --format csv | grep -c ",node3$" | grep -xF 0
+    INCUS_DIR="${INCUS_THREE_DIR}" incus network forward get "${ovnnet}" 198.51.100.1 target_address | grep -xF "10.10.11.3"
+    INCUS_DIR="${INCUS_THREE_DIR}" incus network load-balancer show "${ovnnet}" 198.51.100.3 | grep -F "target_address: 10.10.11.2"
+    INCUS_DIR="${INCUS_THREE_DIR}" incus network get "${ovnnet}" dns.domain | grep -xF "offline.test"
+    INCUS_DIR="${INCUS_THREE_DIR}" incus network get "${child}" parent | grep -xF "${parent2}"
+
+    # Ensure the online member refresh BGP prefixes when notified, and down member rebuilt them on startup.
+    nexthop=$(INCUS_DIR="${INCUS_ONE_DIR}" incus network get "${parent2}" volatile.network.ipv4.address)
+    for dir in "${INCUS_TWO_DIR}" "${INCUS_THREE_DIR}"; do
+        INCUS_DIR="${dir}" incus query /internal/debug/bgp | jq -e '[.prefixes[].prefix] | index("198.51.100.1/32") and index("198.51.100.3/32") and (index("198.51.100.2/32") | not) and (index("198.51.100.4/32") | not)'
+        INCUS_DIR="${dir}" incus query /internal/debug/bgp | jq -e --arg nexthop "${nexthop}" '[.prefixes[] | select(.prefix == "198.51.100.128/25")] | length == 1 and .[0].nexthop == $nexthop'
+    done
+
     INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${net}" --type=ovn
     INCUS_DIR="${INCUS_ONE_DIR}" incus network show "${net}" | grep -xF "status: Created"
     INCUS_DIR="${INCUS_THREE_DIR}" incus network show "${net}" | grep -xF "status: Created"
@@ -1646,6 +1759,13 @@ test_network_ovn_cluster_retry() {
     INCUS_DIR="${INCUS_ONE_DIR}" incus network create "${net}" --type=ovn network=none bridge.mtu=1442 ipv4.address=192.0.3.1/24 ipv4.nat=false ipv6.address=none
     INCUS_DIR="${INCUS_ONE_DIR}" incus network show "${net}" | grep -xF "status: Created"
     INCUS_DIR="${INCUS_ONE_DIR}" incus network delete "${net}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network forward delete "${ovnnet}" 198.51.100.1
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network load-balancer delete "${ovnnet}" 198.51.100.3
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network delete "${child}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network delete "${parent2}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network delete "${ovnnet}"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network delete "${uplink}"
+    ovs-vsctl --if-exists del-br "incusovn${uplink_id}"
 
     INCUS_DIR="${INCUS_THREE_DIR}" incus admin shutdown
     INCUS_DIR="${INCUS_TWO_DIR}" incus admin shutdown

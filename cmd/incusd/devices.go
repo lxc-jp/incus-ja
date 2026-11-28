@@ -7,10 +7,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -183,6 +185,13 @@ func deviceNetlinkListener() (chan []string, chan device.USBEvent, chan device.U
 					return strings.Repeat("0", l-len(s)) + s
 				}
 
+				// Kernel uevents don't carry the serial, so read it from sysfs.
+				serial := ""
+				content, err := os.ReadFile(filepath.Join("/sys", props["DEVPATH"], "serial"))
+				if err == nil {
+					serial = strings.TrimSpace(string(content))
+				}
+
 				usb, err := device.USBNewEvent(
 					props["ACTION"],
 					/* udev doesn't zero pad these, while
@@ -191,7 +200,7 @@ func deviceNetlinkListener() (chan []string, chan device.USBEvent, chan device.U
 					 */
 					zeroPad(parts[0], 4),
 					zeroPad(parts[1], 4),
-					props["SERIAL"],
+					serial,
 					major,
 					minor,
 					busnum,
@@ -530,7 +539,8 @@ func deviceTaskBalance(s *state.State) {
 			// Pinned
 			containerCpus, err := resources.ParseCpuset(cpulimit)
 			if err != nil {
-				return
+				logger.Warn("Skipping instance with an invalid CPU set", logger.Ctx{"instance": c.Name(), "project": c.Project().Name, "cpuset": cpulimit, "err": err})
+				continue
 			}
 
 			if conf["limits.cpu"] != "" && len(numaCpus) > 0 {
@@ -673,13 +683,28 @@ func deviceEventListener(stateFunc func() *state.State) {
 func devicesRegister(instances []instance.Instance) {
 	logger.Debug("Registering running instances")
 
-	for _, inst := range instances {
-		if !inst.IsRunning() { // For VMs this will also trigger a connection to the QMP socket if running.
-			continue
-		}
+	// Checking a VM reconnects its monitor, so spread the instances over workers to keep startup short.
+	queue := make(chan instance.Instance)
+	wg := sync.WaitGroup{}
 
-		inst.RegisterDevices()
+	for range min(len(instances), max(runtime.NumCPU()/2, 1)) {
+		wg.Go(func() {
+			for inst := range queue {
+				if !inst.IsRunning() { // For VMs this will also trigger a connection to the QMP socket if running.
+					continue
+				}
+
+				inst.RegisterDevices()
+			}
+		})
 	}
+
+	for _, inst := range instances {
+		queue <- inst
+	}
+
+	close(queue)
+	wg.Wait()
 }
 
 // devicesRegisterPools re-registers the disk devices of running instances that use the given pools.

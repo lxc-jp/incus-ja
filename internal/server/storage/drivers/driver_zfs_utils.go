@@ -1,18 +1,23 @@
 package drivers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unsafe"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 
+	"github.com/lxc/incus/v7/internal/linux"
 	"github.com/lxc/incus/v7/internal/server/migration"
 	"github.com/lxc/incus/v7/shared/api"
 	"github.com/lxc/incus/v7/shared/ioprogress"
@@ -38,6 +43,67 @@ const (
 	// zfsMaxVolBlocksize is a maximum value for volblocksize property.
 	zfsMaxVolBlocksize = 128 * 1024
 )
+
+// zfsDatasetFromDevice returns the dataset behind a zvol device.
+func zfsDatasetFromDevice(devPath string) (string, error) {
+	// Open the device.
+	r, err := os.OpenFile(devPath, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
+	}
+
+	defer logger.WarnOnError(r.Close, "Failed to close file")
+
+	// Perform the BLKZNAME ioctl.
+	buf := [256]byte{}
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(r.Fd()), linux.IoctlBlkZname, uintptr(unsafe.Pointer(&buf)))
+	if errno != 0 {
+		return "", errno
+	}
+
+	return string(bytes.Trim(buf[:], "\x00")), nil
+}
+
+// detachLoopDevices detaches the loop devices backed by zvols under the dataset or by removed zvols.
+func (d *zfs) detachLoopDevices(dataset string) error {
+	backingFiles, err := filepath.Glob("/sys/block/loop*/loop/backing_file")
+	if err != nil {
+		return err
+	}
+
+	for _, backingFile := range backingFiles {
+		// The loop device may have been detached in the meantime.
+		content, err := os.ReadFile(backingFile)
+		if err != nil {
+			continue
+		}
+
+		devPath := strings.TrimSpace(string(content))
+		if !strings.HasPrefix(devPath, "/dev/zd") {
+			continue
+		}
+
+		zvolDataset, err := zfsDatasetFromDevice(devPath)
+		if err != nil {
+			// A loop device on a removed zvol can never be used again.
+			if !errors.Is(err, unix.ENXIO) && !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		} else if zvolDataset != dataset && !strings.HasPrefix(zvolDataset, dataset+"/") {
+			continue
+		}
+
+		loopDevPath := "/dev/" + filepath.Base(filepath.Dir(filepath.Dir(backingFile)))
+		err = loopDeviceAutoDetach(loopDevPath)
+		if err != nil {
+			return err
+		}
+
+		d.logger.Warn("Detached stale loop device", logger.Ctx{"dev": loopDevPath, "backing": devPath, "dataset": zvolDataset})
+	}
+
+	return nil
+}
 
 func (d *zfs) dataset(vol Volume, deleted bool) string {
 	name, snapName, _ := api.GetParentAndSnapshotName(vol.name)
@@ -413,6 +479,33 @@ func (d *zfs) sendDataset(dataset string, parent string, volSrcArgs *migration.V
 	return nil
 }
 
+// checkReceivedDataset returns an error if the dataset's type doesn't match the content type the
+// volume was declared with. The type of a received dataset comes from the stream, which the
+// sender controls, as do any properties it carries. Removing the dataset is left to the
+// caller's revert, so that an existing volume is never destroyed here.
+func (d *zfs) checkReceivedDataset(vol Volume) error {
+	// A snapshot receive lands in the holding dataset, which is what carries the type.
+	dataset, _, _ := strings.Cut(d.dataset(vol, false), "@")
+
+	expected := "filesystem"
+	if IsContentBlock(vol.ContentType()) || d.isBlockBacked(vol) {
+		expected = "volume"
+	}
+
+	// Read the property directly, as the cache predates the receive.
+	output, err := subprocess.RunCommand("zfs", "get", "-H", "-p", "-o", "value", "type", dataset)
+	if err != nil {
+		return err
+	}
+
+	current := strings.TrimSpace(output)
+	if current != expected {
+		return fmt.Errorf("Received dataset %q is a %s, not a %s", dataset, current, expected)
+	}
+
+	return nil
+}
+
 func (d *zfs) receiveDataset(vol Volume, r io.Reader, tracker *ioprogress.ProgressTracker) error {
 	// Assemble zfs receive command.
 	args := []string{"receive", "-x", "mountpoint", "-F", "-u", d.dataset(vol, false)}
@@ -434,7 +527,7 @@ func (d *zfs) receiveDataset(vol Volume, r io.Reader, tracker *ioprogress.Progre
 		return err
 	}
 
-	return nil
+	return d.checkReceivedDataset(vol)
 }
 
 // ValidateZfsBlocksize validates blocksize property value on the pool.

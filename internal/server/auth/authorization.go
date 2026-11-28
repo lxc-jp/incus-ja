@@ -31,6 +31,27 @@ const (
 // ErrUnknownDriver is the "Unknown driver" error.
 var ErrUnknownDriver = errors.New("Unknown driver")
 
+// unavailableError marks a forbidden error caused by the authorization backend rather than an actual deny.
+type unavailableError struct {
+	error
+}
+
+// Unwrap returns the underlying error.
+func (e unavailableError) Unwrap() error {
+	return e.error
+}
+
+// IsDenied returns whether err is a clean deny, as opposed to a failure to reach a decision.
+func IsDenied(err error) bool {
+	if !api.StatusErrorCheck(err, http.StatusForbidden) {
+		return false
+	}
+
+	_, unavailable := errors.AsType[unavailableError](err)
+
+	return !unavailable
+}
+
 var authorizers = map[string]func() authorizer{
 	DriverTLS:       func() authorizer { return &TLS{} },
 	DriverOpenFGA:   func() authorizer { return &FGA{} },
@@ -120,9 +141,10 @@ type Authorizer interface {
 // Opts is used as part of the LoadAuthorizer function so that only the relevant configuration fields are passed into a
 // particular driver.
 type Opts struct {
-	config          map[string]any
-	projectsGetFunc func(ctx context.Context) (map[int64]string, error)
-	resourcesFunc   func() (*Resources, error)
+	config            map[string]any
+	projectsGetFunc   func(ctx context.Context) (map[int64]string, error)
+	projectConfigFunc func(ctx context.Context, projectName string) (map[string]string, error)
+	resourcesFunc     func() (*Resources, error)
 }
 
 // Resources represents a set of current API resources as Object slices for use when loading an Authorizer.
@@ -156,6 +178,13 @@ func WithConfig(c map[string]any) func(*Opts) {
 func WithProjectsGetFunc(f func(ctx context.Context) (map[int64]string, error)) func(*Opts) {
 	return func(o *Opts) {
 		o.projectsGetFunc = f
+	}
+}
+
+// WithProjectConfigFunc should be passed into LoadAuthorizer when DriverTLS is used.
+func WithProjectConfigFunc(f func(ctx context.Context, projectName string) (map[string]string, error)) func(*Opts) {
+	return func(o *Opts) {
+		o.projectConfigFunc = f
 	}
 }
 

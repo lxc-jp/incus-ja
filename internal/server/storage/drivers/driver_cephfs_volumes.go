@@ -204,7 +204,7 @@ func (d *cephfs) CreateVolumeFromMigration(vol Volume, conn io.ReadWriteCloser, 
 				wrapper = localMigration.ProgressTracker(op, "fs_progress", snapshot.GetName())
 			}
 
-			err = rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features)
+			err = rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features, false)
 			if err != nil {
 				return err
 			}
@@ -236,7 +236,7 @@ func (d *cephfs) CreateVolumeFromMigration(vol Volume, conn io.ReadWriteCloser, 
 			wrapper = localMigration.ProgressTracker(op, "fs_progress", vol.name)
 		}
 
-		return rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features)
+		return rsync.Recv(path, conn, wrapper, volTargetArgs.MigrationType.Features, false)
 	}, op)
 	if err != nil {
 		return err
@@ -400,7 +400,7 @@ func (d *cephfs) GetVolumeUsage(vol Volume) (int64, error) {
 		return -1, ErrNotSupported
 	}
 
-	out, err := subprocess.RunCommand("getfattr", "-n", "ceph.quota.max_bytes", "--only-values", GetVolumeMountPath(d.name, vol.volType, vol.name))
+	out, err := subprocess.RunCommand("getfattr", "-n", "ceph.dir.rbytes", "--only-values", GetVolumeMountPath(d.name, vol.volType, vol.name))
 	if err != nil {
 		return -1, err
 	}
