@@ -25,6 +25,7 @@ type MountEntryItem struct {
 	DevPath      string      // Describes the block special device or remote filesystem to be mounted.
 	DataFilePath string      // Describes the block special device to be used as a data file for qcow2.
 	BackingPath  []string    // Describes the block special device to be mounted as backing drive for qcow2.
+	Qcow2        bool        // Whether the disk is qcow2 formatted, from the volume config rather than its content.
 	TargetPath   string      // Describes the mount point (target) for the filesystem.
 	FSType       string      // Describes the type of the filesystem.
 	Opts         []string    // Describes the mount options associated with the filesystem.
@@ -71,6 +72,7 @@ type RunConfig struct {
 	Mounts                   []MountEntryItem // Mounts to setup/remove.
 	Uevents                  [][]string       // Uevents to inject.
 	PostHooks                []func() error   // Functions to be run after device attach/detach.
+	RunningHooks             []func() error   // Functions to be run as soon as the instance runs, before PostHooks.
 	GPUDevice                []RunConfigItem  // GPU device configuration settings.
 	USBDevice                []USBDeviceItem  // USB device configuration settings.
 	TPMDevice                []RunConfigItem  // TPM device configuration settings.

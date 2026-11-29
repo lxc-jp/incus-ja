@@ -599,6 +599,18 @@ var APIExtensions = []string{
 	"cluster_healing_delay",
 	"storage_volume_migration_follow_instance",
 	"nic_sriov_migration_native",
+	"pci_rebar",
+	"image_volume_size_hint",
+	"network_allocations_project",
+	"storage_lvm_snapshot_chunk_size",
+	"nic_bridged_vlan_ingress",
+	"network_dns_domain_none",
+	"events_target",
+	"network_ovn_parent_shared",
+	"instance_migration_keep_paused",
+	"nic_routed_acls",
+	"kernel_boot",
+	"storage_volume_backup_import",
 }
 
 // APIExtensionsCount returns the number of available API extensions.

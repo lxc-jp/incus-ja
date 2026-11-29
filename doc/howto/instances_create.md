@@ -274,8 +274,8 @@ NetBSDシステムでは、ターミナルを**rootユーザーで**開いて以
 
 これは`incus-agent.yml`ファイルにより可能です。このファイルは以下の場所にあります：
 
-- Linuxでは`/etc/incus-agent.yml`
-- サポート対象のBSDライクなOS（MacOSとFreeBSD）では`/usr/local/etc/incus-agent.yml`
+- LinuxとNetBSDでは`/etc/incus-agent.yml`
+- FreeBSDとmacOSでは`/usr/local/etc/incus-agent.yml`
 - Windowsでは`C:\Program Files\Incus-Agent\incus-agent.yml`
 
 ファイルが存在しないか空であれば、すべての機能が有効になります。

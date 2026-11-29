@@ -25,6 +25,7 @@ templates/
 ```
 
 どちらのインスタンスタイプでも、`templates/`ディレクトリーは省略可能です。
+VMイメージは直接ブートするカーネルを含めることもできます。{ref}`image_format_kernel`を参照してください。
 
 ### メタデータ
 
@@ -128,6 +129,18 @@ templates:
 利便性のため、以下の関数が Pongo2 テンプレートにエクスポートされます。
 
 - `config_get("user.foo", "bar")` - `user.foo`の値か、未設定の場合は`"bar"`を返します。
+
+(image_format_kernel)=
+### カーネル（オプショナル）
+
+VMイメージには、rootディスクのブートローダーをバイパスして、Incusが直接ブートするカーネルを含めることができます。
+`metadata.yaml`の隣にファイルを配置し、それらがインスタンスの設定ボリュームのrootに配置されることになります。
+
+- `kernel.img`はUEFIファームウェアーなしでブートするカーネルです。さらに`initrd.img`ファイルとカーネルのコマンドラインを保持する`kernel.cmdline`ファイルも置けます。
+- `kernel.uki`はUEFIファームウェアーでブートするUnified Kernel Imageです。`security.secureboot`が向こうでなければ、ファームウェアーで信頼されている鍵で署名されている必要があります。これは`kernel.img`、`initrd.img`、`kernel.cmdline`を組み合わせることはできません。
+
+どちらの場合でも、`boot.kernel.cmdline`インスタンス設定はカーネルのコマンドラインを上書きします。
+この方法でブートするインスタンスを公開すると結果のイメージにこれらのファイルを含みます。
 
 ## イメージのtarball
 

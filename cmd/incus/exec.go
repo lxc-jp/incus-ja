@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -108,6 +110,20 @@ func (c *cmdExec) run(cmd *cobra.Command, args []string) error {
 	instanceName := parsed[0].RemoteObject.String
 	command := parsed[2].StringList
 
+	// Aliases use @LOGIN@ for a login shell, which depends on the guest OS.
+	if os.Getenv("INCUS_ALIASES") == "1" && slices.Equal(command, []string{"@LOGIN@"}) {
+		inst, _, err := d.GetInstance(instanceName)
+		if err != nil {
+			return err
+		}
+
+		if strings.EqualFold(inst.ExpandedConfig["image.os"], "windows") {
+			command = []string{"cmd.exe"}
+		} else {
+			command = []string{"su", "-l"}
+		}
+	}
+
 	if c.flagForceInteractive && c.flagForceNonInteractive {
 		return errors.New(i18n.G("You can't pass -t and -T at the same time"))
 	}
@@ -140,8 +156,14 @@ func (c *cmdExec) run(cmd *cobra.Command, args []string) error {
 	stdinTerminal := termios.IsTerminal(stdinFd)
 	stdoutTerminal := termios.IsTerminal(stdoutFd)
 
+	// Reading a terminal from a background process group stops the process, so leave it alone.
+	disableStdin := c.flagDisableStdin
+	if stdinTerminal && !c.isForeground(stdinFd) {
+		disableStdin = true
+	}
+
 	// Determine interaction mode
-	if c.flagDisableStdin {
+	if disableStdin {
 		c.interactive = false
 	} else if c.flagMode == "interactive" || c.flagForceInteractive {
 		c.interactive = true
@@ -176,7 +198,7 @@ func (c *cmdExec) run(cmd *cobra.Command, args []string) error {
 
 	var stdin io.Reader
 	stdin = os.Stdin
-	if c.flagDisableStdin {
+	if disableStdin {
 		stdin = bytes.NewReader(nil)
 	}
 
@@ -225,6 +247,10 @@ func (c *cmdExec) run(cmd *cobra.Command, args []string) error {
 
 	// Wait for any remaining I/O to be flushed
 	<-execArgs.DataDone
+
+	if execArgs.DataErr != nil {
+		return fmt.Errorf(i18n.G("Failed to receive the command output: %w"), execArgs.DataErr)
+	}
 
 	return nil
 }

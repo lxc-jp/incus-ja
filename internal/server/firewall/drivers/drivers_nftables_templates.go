@@ -199,6 +199,17 @@ table {{.family}} {{.namespace}} {
 }
 `))
 
+// nftablesInstanceSrcMACFilter drops frames whose source MAC isn't the instance's. It hooks the
+// device's own ingress, which runs before the bridge records where a frame came from, so a
+// spoofed source can't be learned on this port.
+var nftablesInstanceSrcMACFilter = template.Must(template.New("nftablesInstanceSrcMACFilter").Parse(`
+chain srcmac{{.chainSeparator}}{{.deviceLabel}} {
+	type filter hook ingress device "{{.hostName}}" priority -100; policy accept;
+
+	ether saddr != {{.hwAddr}} drop
+}
+`))
+
 // nftablesInstanceBridgeFilter defines the rules needed for MAC, IPv4 and IPv6 bridge security filtering.
 // To prevent instances from using IPs that are different from their assigned IPs we use ARP and NDP filtering
 // to prevent neighbor advertisements that are not allowed. However in order for DHCPv4 & DHCPv6 to work back to
@@ -216,6 +227,12 @@ chain in{{.chainSeparator}}{{.deviceLabel}} {
 	iifname "{{.hostName}}" ether saddr != {{.hwAddr}} drop
 	iifname "{{.hostName}}" ether type arp arp saddr ether != {{.hwAddr}} drop
 	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 @nh,528,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" ether type ip ip frag-off & 0x2000 != 0 udp dport 67 drop
+	iifname "{{.hostName}}" ether type ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
+	{{ end }}
+
+	{{ if .filterUnwantedFrames }}
+	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
 	{{ end }}
 
 	{{ if or .aclInDropRules .aclInRejectRules .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRule .ipv4NetsList }}
@@ -280,10 +297,6 @@ chain in{{.chainSeparator}}{{.deviceLabel}} {
 	{{.}}
 	{{ end }}
 
-	{{ if .filterUnwantedFrames }}
-	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
-	{{ end }}
-
 	{{.aclInDefaultRule}}
 }
 
@@ -295,6 +308,12 @@ chain fwd{{.chainSeparator}}{{.deviceLabel}} {
 	iifname "{{.hostName}}" ether saddr != {{.hwAddr}} drop
 	iifname "{{.hostName}}" ether type arp arp saddr ether != {{.hwAddr}} drop
 	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 @nh,528,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" ether type ip ip frag-off & 0x2000 != 0 udp dport 67 drop
+	iifname "{{.hostName}}" ether type ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
+	{{ end }}
+
+	{{ if .filterUnwantedFrames }}
+	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
 	{{ end }}
 
 	# IPv4 filtering
@@ -343,10 +362,6 @@ chain fwd{{.chainSeparator}}{{.deviceLabel}} {
 	{{.}}
 	{{ end }}
 
-	{{ if .filterUnwantedFrames }}
-	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
-	{{ end }}
-
 	{{ if or .aclInDropRules .aclInRejectRulesConverted .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRuleConverted .aclOutDefaultRule }}
 	iifname "{{.hostName}}" ether type arp accept
 	iifname "{{.hostName}}" ip6 nexthdr ipv6-icmp icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
@@ -384,6 +399,82 @@ chain out{{.chainSeparator}}{{.deviceLabel}} {
 	{{.aclOutDefaultRule}}
 }
 {{ end }}
+`))
+
+// nftablesRoutedFilterChains are the chains of a routed NIC's filter, see nftablesInstanceRoutedFilter.
+var nftablesRoutedFilterChains = []string{"routedin", "routedout", "routedfwd"}
+
+// nftablesInstanceRoutedFilter defines the rules that apply network ACLs to a routed NIC.
+var nftablesInstanceRoutedFilter = template.Must(template.New("nftablesInstanceRoutedFilter").Parse(`
+chain routedin{{.chainSeparator}}{{.deviceLabel}} {
+	type filter hook input priority filter; policy accept;
+
+	{{.inMatch}} "{{.hostName}}" ct state established,related accept
+
+	# Basic connectivity to the host side of the link.
+	{{.inMatch}} "{{.hostName}}" icmp type {3, 11, 12} accept
+	{{.inMatch}} "{{.hostName}}" icmpv6 type {1, 2, 3, 4, 133, 135, 136, 143} accept
+
+	# Network ACLs
+	{{ range .aclEgressDropRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclEgressRejectRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclEgressAcceptRules }}
+	{{.}}
+	{{ end }}
+
+	{{.aclEgressDefaultRule}}
+}
+
+chain routedout{{.chainSeparator}}{{.deviceLabel}} {
+	type filter hook output priority filter; policy accept;
+
+	oifname "{{.hostName}}" ct state established,related accept
+
+	# Basic connectivity from the host side of the link.
+	oifname "{{.hostName}}" icmp type {3, 11, 12} accept
+	oifname "{{.hostName}}" icmpv6 type {1, 2, 3, 4, 135, 136, 143} accept
+
+	# Network ACLs
+	{{ range .aclIngressDropRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclIngressAcceptRules }}
+	{{.}}
+	{{ end }}
+
+	{{.aclIngressDefaultRule}}
+}
+
+chain routedfwd{{.chainSeparator}}{{.deviceLabel}} {
+	type filter hook forward priority filter; policy accept;
+
+	{{.inMatch}} "{{.hostName}}" ct state established,related accept
+	oifname "{{.hostName}}" ct state established,related accept
+
+	# Network ACLs
+	{{ range .aclEgressDropRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclEgressRejectRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclIngressDropRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclEgressAcceptRules }}
+	{{.}}
+	{{ end }}
+	{{ range .aclIngressAcceptRules }}
+	{{.}}
+	{{ end }}
+
+	{{.aclEgressDefaultRule}}
+	{{.aclIngressDefaultRule}}
+}
 `))
 
 // nftablesInstanceRPFilter defines the rules to perform reverse path filtering.

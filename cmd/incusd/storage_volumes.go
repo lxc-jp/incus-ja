@@ -42,9 +42,11 @@ import (
 	"github.com/lxc/incus/v7/internal/version"
 	"github.com/lxc/incus/v7/shared/api"
 	"github.com/lxc/incus/v7/shared/archive"
+	"github.com/lxc/incus/v7/shared/ioprogress"
 	"github.com/lxc/incus/v7/shared/logger"
 	"github.com/lxc/incus/v7/shared/revert"
 	localtls "github.com/lxc/incus/v7/shared/tls"
+	"github.com/lxc/incus/v7/shared/units"
 	"github.com/lxc/incus/v7/shared/util"
 	"github.com/lxc/incus/v7/shared/validate"
 )
@@ -92,6 +94,32 @@ var storagePoolVolumeTypeFileCmd = APIEndpoint{
 	Get:    APIEndpointAction{Handler: storagePoolVolumeTypeFileHandler, AccessHandler: allowPermission(auth.ObjectTypeStorageVolume, auth.EntitlementCanAccessFiles, "poolName", "type", "volumeName", "location")},
 	Head:   APIEndpointAction{Handler: storagePoolVolumeTypeFileHandler, AccessHandler: allowPermission(auth.ObjectTypeStorageVolume, auth.EntitlementCanAccessFiles, "poolName", "type", "volumeName", "location")},
 	Post:   APIEndpointAction{Handler: storagePoolVolumeTypeFileHandler, AccessHandler: allowPermission(auth.ObjectTypeStorageVolume, auth.EntitlementCanAccessFiles, "poolName", "type", "volumeName", "location"), LargeRequest: true},
+}
+
+// storageVolumeAuthLocation returns the location used in a volume's authorization object.
+func storageVolumeAuthLocation(ctx context.Context, s *state.State, poolName string, projectName string, volumeName string, volumeType int) string {
+	// The location is only relevant in clusters.
+	if !s.ServerClustered {
+		return ""
+	}
+
+	var nodes []db.NodeInfo
+
+	err := s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
+		poolID, err := tx.GetStoragePoolID(ctx, poolName)
+		if err != nil {
+			return err
+		}
+
+		nodes, err = tx.GetStorageVolumeNodes(ctx, poolID, projectName, volumeName, volumeType)
+
+		return err
+	})
+	if err != nil || len(nodes) != 1 {
+		return ""
+	}
+
+	return nodes[0].Name
 }
 
 // swagger:operation GET /1.0/storage-pools/{poolName}/volumes storage storage_pool_volumes_get
@@ -747,7 +775,7 @@ func filterVolumes(volumes []*db.StorageVolume, clauses *filter.ClauseSet, allPr
 //	Add a storage volume
 //
 //	Creates a new storage volume.
-//	Will return an empty sync response on simple volume creation but an operation on copy or migration.
+//	Will return an empty sync response on simple volume creation but an operation on copy, migration or backup import.
 //
 //	---
 //	consumes:
@@ -797,7 +825,7 @@ func filterVolumes(volumes []*db.StorageVolume, clauses *filter.ClauseSet, allPr
 //	Add a storage volume
 //
 //	Creates a new storage volume (type specific endpoint).
-//	Will return an empty sync response on simple volume creation but an operation on copy or migration.
+//	Will return an empty sync response on simple volume creation but an operation on copy, migration or backup import.
 //
 //	---
 //	consumes:
@@ -870,6 +898,12 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 		return resp
 	}
 
+	// Local volumes live on this member, so the project must be allowed to use it.
+	resp = storagePoolMemberAllowed(s, r, poolName, projectName)
+	if resp != nil {
+		return resp
+	}
+
 	// If we're getting binary content, process separately.
 	if r.Header.Get("Content-Type") == "application/octet-stream" {
 		if r.Header.Get("X-Incus-type") == "iso" {
@@ -881,16 +915,18 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 
 	req := api.StorageVolumesPost{}
 
-	// Parse the request.
-	err = json.NewDecoder(r.Body).Decode(&req)
+	// Parse the request, applying the usual size limit to the JSON body.
+	err = json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1024*1024)).Decode(&req)
 	if err != nil {
 		return response.BadRequest(err)
 	}
 
 	// Quick checks.
-	err = validate.IsAPIName(req.Name, false)
-	if err != nil {
-		return response.BadRequest(fmt.Errorf("Invalid storage volume name: %w", err))
+	if req.Name != "" || req.Source.Type != "backup" {
+		err = validate.IsAPIName(req.Name, false)
+		if err != nil {
+			return response.BadRequest(fmt.Errorf("Invalid storage volume name: %w", err))
+		}
 	}
 
 	// Backward compatibility.
@@ -917,6 +953,13 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 		return response.BadRequest(fmt.Errorf("Currently not allowed to create storage volumes of type %q", req.Type))
 	}
 
+	if req.Source.Type == "backup" {
+		err = validateBackupSource(req.Source.Backup)
+		if err != nil {
+			return response.BadRequest(err)
+		}
+	}
+
 	var poolID int64
 	var dbVolume *db.StorageVolume
 
@@ -927,9 +970,11 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 		}
 
 		// Check if destination volume exists.
-		dbVolume, err = tx.GetStoragePoolVolume(ctx, poolID, projectName, db.StoragePoolVolumeTypeCustom, req.Name, true)
-		if err != nil && !response.IsNotFoundError(err) {
-			return err
+		if req.Name != "" {
+			dbVolume, err = tx.GetStoragePoolVolume(ctx, poolID, projectName, db.StoragePoolVolumeTypeCustom, req.Name, true)
+			if err != nil && !response.IsNotFoundError(err) {
+				return err
+			}
 		}
 
 		err = project.AllowVolumeCreation(tx, projectName, poolName, req)
@@ -943,6 +988,27 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 		return response.SmartError(err)
 	} else if dbVolume != nil && !req.Source.Refresh {
 		return response.Conflict(errors.New("Volume by that name already exists"))
+	}
+
+	// A refresh overwrites the existing volume, which requires edit access to it.
+	if dbVolume != nil {
+		var location string
+
+		if s.ServerClustered {
+			pool, err := storagePools.LoadByName(s, poolName)
+			if err != nil {
+				return response.SmartError(err)
+			}
+
+			if !pool.Driver().Info().Remote {
+				location = dbVolume.Location
+			}
+		}
+
+		err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectStorageVolume(projectName, poolName, db.StoragePoolVolumeTypeNameCustom, req.Name, location), auth.EntitlementCanEdit)
+		if err != nil {
+			return response.SmartError(err)
+		}
 	}
 
 	// Check if we need to switch to migration
@@ -1004,6 +1070,48 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 			return response.SmartError(err)
 		}
 
+		// Neither side of the copy may be a volume holding the daemon's data.
+		err = storagePoolVolumeUsedByDaemon(s, srcProjectName, srcPoolName, req.Source.Name)
+		if err != nil {
+			return response.SmartError(err)
+		}
+
+		err = storagePoolVolumeUsedByDaemon(s, projectName, poolName, req.Name)
+		if err != nil {
+			return response.SmartError(err)
+		}
+
+		// A volume attached to an instance on another member may be locked by it, so copy it through that member.
+		_, _, srcIsSnapshot := api.GetParentAndSnapshotName(req.Source.Name)
+		if s.ServerClustered && req.Source.Location == "" && !srcIsSnapshot {
+			srcPool, err := storagePools.LoadByName(s, srcPoolName)
+			if err != nil {
+				return response.SmartError(err)
+			}
+
+			if srcPool.Driver().Info().Remote {
+				client, err := cluster.ConnectIfVolumeIsRemote(s, srcPoolName, srcProjectName, req.Source.Name, db.StoragePoolVolumeTypeCustom, s.Endpoints.NetworkCert(), s.ServerCert(), r)
+				if err != nil {
+					return response.SmartError(err)
+				}
+
+				if client != nil {
+					// Let that member run the whole copy within the same pool.
+					if srcPoolName == poolName && request.QueryParam(r, "target") == "" {
+						return response.ForwardedResponse(client, r)
+					}
+
+					// Otherwise pull the volume from that member.
+					info, err := client.GetConnectionInfo()
+					if err != nil {
+						return response.SmartError(err)
+					}
+
+					return clusterCopyCustomVolumeInternal(s, r, strings.TrimPrefix(info.URL, "https://"), projectName, poolName, &req)
+				}
+			}
+		}
+
 		if dbVolume != nil {
 			return doCustomVolumeRefresh(s, r, request.ProjectParam(r), projectName, poolName, &req)
 		}
@@ -1011,6 +1119,8 @@ func storagePoolVolumesPost(d *Daemon, r *http.Request) response.Response {
 		return doVolumeCreateOrCopy(s, r, request.ProjectParam(r), projectName, poolName, &req)
 	case "migration":
 		return doVolumeMigration(s, r, request.ProjectParam(r), projectName, poolName, &req)
+	case "backup":
+		return doVolumeCreateFromBackupSource(s, r, request.ProjectParam(r), projectName, poolName, &req)
 	default:
 		return response.BadRequest(fmt.Errorf("Unknown source type %q", req.Source.Type))
 	}
@@ -1371,6 +1481,11 @@ func storagePoolVolumePost(d *Daemon, r *http.Request) response.Response {
 		return response.SmartError(err)
 	}
 
+	err = storagePoolVolumeUsedByDaemon(s, projectName, srcPoolName, volumeName)
+	if err != nil {
+		return response.SmartError(err)
+	}
+
 	targetProjectName := projectName
 	if req.Project != "" {
 		targetProjectName, err = project.StorageVolumeProject(s.DB.Cluster, req.Project, db.StoragePoolVolumeTypeCustom)
@@ -1535,7 +1650,7 @@ func storagePoolVolumePost(d *Daemon, r *http.Request) response.Response {
 		}
 
 		run := func(op *operations.Operation) error {
-			return migrateStorageVolume(s, r, volumeName, srcPoolName, targetMemberInfo.Name, targetProjectName, req, op)
+			return migrateStorageVolume(s, r, volumeName, srcPoolName, targetMemberInfo.Name, projectName, req, op)
 		}
 
 		resources := map[string][]api.URL{}
@@ -1736,7 +1851,12 @@ func storageVolumePostClusteringMigrate(s *state.State, r *http.Request, srcPool
 			return fmt.Errorf("Failed to connect to destination server %q: %w", newMember.Address, err)
 		}
 
-		dest = dest.UseTarget(newMember.Name).UseProject(srcProjectName)
+		// The volume is created in the requested project, defaulting to the source project.
+		if newProjectName == "" {
+			newProjectName = srcProjectName
+		}
+
+		dest = dest.UseTarget(newMember.Name).UseProject(newProjectName)
 
 		resources := map[string][]api.URL{}
 		resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", srcPool.Name(), "volumes", "custom", srcVolumeName)}
@@ -1807,6 +1927,15 @@ func storageVolumePostClusteringMigrate(s *state.State, r *http.Request, srcPool
 
 // storagePoolVolumeTypePostMigration handles volume migration type POST requests.
 func storagePoolVolumeTypePostMigration(s *state.State, r *http.Request, requestProjectName string, projectName string, poolName string, volumeName string, req api.StorageVolumePost) response.Response {
+	if req.Target != nil {
+		err := s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			return project.AllowMigrationTarget(tx, requestProjectName)
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
 	ws, err := newStorageMigrationSource(req.VolumeOnly, req.Target)
 	if err != nil {
 		return response.InternalError(err)
@@ -1856,17 +1985,23 @@ func storagePoolVolumeTypePostRename(s *state.State, r *http.Request, poolName s
 	reverter := revert.New()
 	defer reverter.Fail()
 
-	// Update devices using the volume in instances and profiles.
-	err = storagePoolVolumeUpdateUsers(r.Context(), s, projectName, pool.Name(), vol, pool.Name(), &newVol)
-	if err != nil {
-		return response.SmartError(err)
-	}
-
 	// Use an empty operation for this sync response to pass the requestor
 	op := &operations.Operation{}
 	op.SetRequestor(r)
 
+	// Rename the volume first as instance backup files reference dependent volumes.
 	err = pool.RenameCustomVolume(projectName, vol.Name, req.Name, op)
+	if err != nil {
+		return response.SmartError(err)
+	}
+
+	reverter.Add(func() {
+		_ = pool.RenameCustomVolume(projectName, req.Name, vol.Name, op)
+		_ = storagePoolVolumeUpdateUsers(context.TODO(), s, projectName, pool.Name(), &newVol, pool.Name(), vol)
+	})
+
+	// Update devices using the volume in instances and profiles.
+	err = storagePoolVolumeUpdateUsers(r.Context(), s, projectName, pool.Name(), vol, pool.Name(), &newVol)
 	if err != nil {
 		return response.SmartError(err)
 	}
@@ -1901,23 +2036,37 @@ func storagePoolVolumeTypePostMove(s *state.State, r *http.Request, poolName str
 		return response.SmartError(err)
 	}
 
+	// The volume stays on its member, so the target project must be allowed to use it.
+	if s.ServerClustered && vol.Location != "" {
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			return project.CheckMemberAllowed(ctx, tx, projectName, vol.Location)
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
 	run := func(op *operations.Operation) error {
 		reverter := revert.New()
 		defer reverter.Fail()
 
-		// Update devices using the volume in instances and profiles.
-		err = storagePoolVolumeUpdateUsers(context.TODO(), s, requestProjectName, pool.Name(), vol, newPool.Name(), &newVol)
+		// Provide empty description and nil config to instruct CreateCustomVolumeFromCopy to copy it
+		// from source volume.
+		err = newPool.CreateCustomVolumeFromCopy(projectName, requestProjectName, newVol.Name, "", nil, pool.Name(), vol.Name, true, op)
 		if err != nil {
 			return err
 		}
 
 		reverter.Add(func() {
+			_ = newPool.DeleteCustomVolume(projectName, newVol.Name, op)
+		})
+
+		reverter.Add(func() {
 			_ = storagePoolVolumeUpdateUsers(context.TODO(), s, projectName, newPool.Name(), &newVol, pool.Name(), vol)
 		})
 
-		// Provide empty description and nil config to instruct CreateCustomVolumeFromCopy to copy it
-		// from source volume.
-		err = newPool.CreateCustomVolumeFromCopy(projectName, requestProjectName, newVol.Name, "", nil, pool.Name(), vol.Name, true, op)
+		// Update devices using the volume in instances and profiles.
+		err = storagePoolVolumeUpdateUsers(context.TODO(), s, requestProjectName, pool.Name(), vol, newPool.Name(), &newVol)
 		if err != nil {
 			return err
 		}
@@ -2783,7 +2932,7 @@ func storagePoolVolumeDelete(d *Daemon, r *http.Request) response.Response {
 	return response.EmptySyncResponse
 }
 
-func createStoragePoolVolumeFromISO(s *state.State, r *http.Request, requestProjectName string, projectName string, data io.Reader, pool string, volName string) response.Response {
+func createStoragePoolVolumeFromISO(s *state.State, r *http.Request, requestProjectName string, projectName string, data io.Reader, poolName string, volName string) response.Response {
 	reverter := revert.New()
 	defer reverter.Fail()
 
@@ -2795,6 +2944,11 @@ func createStoragePoolVolumeFromISO(s *state.State, r *http.Request, requestProj
 	err := validate.IsAPIName(volName, false)
 	if err != nil {
 		return response.BadRequest(fmt.Errorf("Invalid volume name: %w", err))
+	}
+
+	pool, err := storagePools.LoadByName(s, poolName)
+	if err != nil {
+		return response.SmartError(err)
 	}
 
 	// Create isos directory if needed.
@@ -2842,11 +2996,6 @@ func createStoragePoolVolumeFromISO(s *state.State, r *http.Request, requestProj
 		defer logger.WarnOnError(isoFile.Close, "Failed to close ISO file")
 		defer runReverter.Fail()
 
-		pool, err := storagePools.LoadByName(s, pool)
-		if err != nil {
-			return err
-		}
-
 		// Dump ISO to storage.
 		err = pool.CreateCustomVolumeFromISO(projectName, volName, isoFile, size, op)
 		if err != nil {
@@ -2858,7 +3007,7 @@ func createStoragePoolVolumeFromISO(s *state.State, r *http.Request, requestProj
 	}
 
 	resources := map[string][]api.URL{}
-	resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", pool, "volumes", "custom", volName)}
+	resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", poolName, "volumes", "custom", volName)}
 
 	op, err := operations.OperationCreate(s, requestProjectName, operations.OperationClassTask, operationtype.VolumeCreate, resources, nil, run, nil, nil, r)
 	if err != nil {
@@ -2903,53 +3052,97 @@ func createStoragePoolVolumeFromBackup(s *state.State, r *http.Request, requestP
 		return response.InternalError(err)
 	}
 
-	// Detect squashfs compression and convert to tarball.
-	_, err = backupFile.Seek(0, io.SeekStart)
+	tarFile, err := convertSquashfsBackup(backupFile, budget)
 	if err != nil {
 		return response.InternalError(err)
+	}
+
+	backupFile = tarFile
+
+	bInfo, err := parseVolumeBackupInfo(r.Context(), s, backupFile, projectName, pool, volName, budget)
+	if err != nil {
+		return response.SmartError(err)
+	}
+
+	// Copy reverter so far so we can use it inside run after this function has finished.
+	runReverter := reverter.Clone()
+
+	run := func(op *operations.Operation) error {
+		defer logger.WarnOnError(backupFile.Close, "Failed to close backup file")
+		defer runReverter.Fail()
+
+		err := restoreVolumeFromBackup(s, bInfo, backupFile)
+		if err != nil {
+			return err
+		}
+
+		runReverter.Success()
+		return nil
+	}
+
+	resources := map[string][]api.URL{}
+	resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", bInfo.Pool, "volumes", string(bInfo.Type), bInfo.Name)}
+
+	op, err := operations.OperationCreate(s, requestProjectName, operations.OperationClassTask, operationtype.CustomVolumeBackupRestore, resources, nil, run, nil, nil, r)
+	if err != nil {
+		return response.InternalError(err)
+	}
+
+	reverter.Success()
+	return operations.OperationResponse(op)
+}
+
+// convertSquashfsBackup converts a squashfs backup to a tarball, removing the original.
+func convertSquashfsBackup(backupFile *os.File, budget int64) (*os.File, error) {
+	_, err := backupFile.Seek(0, io.SeekStart)
+	if err != nil {
+		return nil, err
 	}
 
 	_, algo, decomArgs, err := archive.DetectCompressionFile(backupFile)
 	if err != nil {
-		return response.InternalError(err)
+		return nil, err
 	}
 
-	if algo == ".squashfs" {
-		// Pass the temporary file as program argument to the decompression command.
-		decomArgs := append(decomArgs, backupFile.Name())
-
-		// Create temporary file to store the decompressed tarball in.
-		tarFile, err := os.CreateTemp(internalUtil.VarPath("backups"), fmt.Sprintf("%s_decompress_", backup.WorkingDirPrefix))
-		if err != nil {
-			return response.InternalError(err)
-		}
-
-		defer logger.WarnOnError(func() error { return os.Remove(tarFile.Name()) }, "Failed to remove tarball file")
-
-		// Decompress to tarFile temporary file.
-		err = archive.ExtractWithFds(decomArgs[0], decomArgs[1:], nil, nil, tarFile)
-		if err != nil {
-			return response.InternalError(err)
-		}
-
-		// We don't need the original squashfs file anymore.
-		_ = backupFile.Close()
-		_ = os.Remove(backupFile.Name())
-
-		// Replace the backup file handle with the handle to the tar file.
-		backupFile = tarFile
+	if algo != ".squashfs" {
+		return backupFile, nil
 	}
 
-	// Parse the backup information.
-	_, err = backupFile.Seek(0, io.SeekStart)
+	// Pass the temporary file as program argument to the decompression command.
+	decomArgs = append(decomArgs, backupFile.Name())
+
+	// Create temporary file to store the decompressed tarball in.
+	tarFile, err := os.CreateTemp(internalUtil.VarPath("backups"), fmt.Sprintf("%s_decompress_", backup.WorkingDirPrefix))
 	if err != nil {
-		return response.InternalError(err)
+		return nil, err
+	}
+
+	// Decompress to tarFile temporary file, within the project's disk budget.
+	err = backupDecompress(decomArgs, tarFile, budget)
+	if err != nil {
+		_ = tarFile.Close()
+		_ = os.Remove(tarFile.Name())
+		return nil, err
+	}
+
+	// We don't need the original squashfs file anymore.
+	_ = backupFile.Close()
+	_ = os.Remove(backupFile.Name())
+
+	return tarFile, nil
+}
+
+func parseVolumeBackupInfo(ctx context.Context, s *state.State, backupFile *os.File, projectName string, pool string, volName string, budget int64) (*backup.Info, error) {
+	// Parse the backup information.
+	_, err := backupFile.Seek(0, io.SeekStart)
+	if err != nil {
+		return nil, err
 	}
 
 	logger.Debug("Reading backup file info")
-	bInfo, err := backup.GetInfo(backupFile, s.OS, backupFile.Name())
+	bInfo, err := backup.GetInfo(backupFile, s.OS, backupFile.Name(), budget)
 	if err != nil {
-		return response.BadRequest(err)
+		return nil, api.StatusErrorf(http.StatusBadRequest, "%s", err.Error())
 	}
 
 	bInfo.Project = projectName
@@ -2967,13 +3160,13 @@ func createStoragePoolVolumeFromBackup(s *state.State, r *http.Request, requestP
 	// Validate the volume and snapshot names to avoid path traversal when used as path segments.
 	err = validate.IsAPIName(bInfo.Name, false)
 	if err != nil {
-		return response.BadRequest(fmt.Errorf("Invalid volume name: %w", err))
+		return nil, api.StatusErrorf(http.StatusBadRequest, "Invalid volume name: %s", err.Error())
 	}
 
 	for _, snapName := range bInfo.Snapshots {
 		err = validate.IsAPIName(snapName, false)
 		if err != nil {
-			return response.BadRequest(fmt.Errorf("Invalid snapshot name: %w", err))
+			return nil, api.StatusErrorf(http.StatusBadRequest, "Invalid snapshot name: %s", err.Error())
 		}
 	}
 
@@ -2987,7 +3180,7 @@ func createStoragePoolVolumeFromBackup(s *state.State, r *http.Request, requestP
 		"snapshots": bInfo.Snapshots,
 	})
 
-	err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+	err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
 		// Check storage pool exists.
 		_, _, _, err = tx.GetStoragePoolInAnyState(ctx, bInfo.Pool)
 
@@ -2998,67 +3191,216 @@ func createStoragePoolVolumeFromBackup(s *state.State, r *http.Request, requestP
 		// the backup.yaml) or the pool has been specified directly from the user restoring
 		// the backup then we cannot proceed so return an error.
 		if *bInfo.OptimizedStorage || pool != "" {
-			return response.InternalError(fmt.Errorf("Storage pool not found: %w", err))
+			return nil, fmt.Errorf("Storage pool not found: %w", err)
 		}
 
 		var profile *api.Profile
 
-		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+		err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
 			// Otherwise try and restore to the project's default profile pool.
 			_, profile, err = tx.GetProfile(ctx, bInfo.Project, "default")
 
 			return err
 		})
 		if err != nil {
-			return response.InternalError(fmt.Errorf("Failed to get default profile: %w", err))
+			return nil, fmt.Errorf("Failed to get default profile: %w", err)
 		}
 
 		_, v, err := internalInstance.GetRootDiskDevice(profile.Devices)
 		if err != nil {
-			return response.InternalError(fmt.Errorf("Failed to get root disk device: %w", err))
+			return nil, fmt.Errorf("Failed to get root disk device: %w", err)
 		}
 
 		// Use the default-profile's root pool.
 		bInfo.Pool = v["pool"]
 	} else if err != nil {
-		return response.InternalError(err)
+		return nil, err
 	}
 
-	// Copy reverter so far so we can use it inside run after this function has finished.
-	runReverter := reverter.Clone()
+	return bInfo, nil
+}
+
+func restoreVolumeFromBackup(s *state.State, bInfo *backup.Info, backupFile *os.File) error {
+	pool, err := storagePools.LoadByName(s, bInfo.Pool)
+	if err != nil {
+		return err
+	}
+
+	// Check if the backup is optimized that the source pool driver matches the target pool driver.
+	if *bInfo.OptimizedStorage && pool.Driver().Info().Name != bInfo.Backend {
+		return fmt.Errorf("Optimized backup storage driver %q differs from the target storage pool driver %q", bInfo.Backend, pool.Driver().Info().Name)
+	}
+
+	// Dump tarball to storage.
+	err = pool.CreateCustomVolumeFromBackup(*bInfo, backupFile, backup.DefaultBackupPrefix, nil)
+	if err != nil {
+		return fmt.Errorf("Create custom volume from backup: %w", err)
+	}
+
+	return nil
+}
+
+func validateBackupSource(source *api.BackupSource) error {
+	if source == nil {
+		return errors.New("Missing backup source")
+	}
+
+	if source.Type != "url" {
+		return fmt.Errorf("Unsupported backup source type %q", source.Type)
+	}
+
+	u, err := url.Parse(source.URL)
+	if err != nil {
+		return fmt.Errorf("Invalid backup source URL: %w", err)
+	}
+
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("Backup source URL must be an HTTP or HTTPS URL")
+	}
+
+	return nil
+}
+
+func doVolumeCreateFromBackupSource(s *state.State, r *http.Request, requestProjectName string, projectName string, poolName string, req *api.StorageVolumesPost) response.Response {
+	sourceURL := req.Source.Backup.URL
+	volName := req.Name
+
+	ctx, cancelDownload := context.WithCancel(s.ShutdownCtx)
+	onCancel := func(_ *operations.Operation) error {
+		cancelDownload()
+		return nil
+	}
 
 	run := func(op *operations.Operation) error {
-		defer logger.WarnOnError(backupFile.Close, "Failed to close backup file")
-		defer runReverter.Fail()
+		defer cancelDownload()
 
-		pool, err := storagePools.LoadByName(s, bInfo.Pool)
+		backupFile, err := os.CreateTemp(internalUtil.VarPath("backups"), fmt.Sprintf("%s_", backup.WorkingDirPrefix))
 		if err != nil {
 			return err
 		}
 
-		// Check if the backup is optimized that the source pool driver matches the target pool driver.
-		if *bInfo.OptimizedStorage && pool.Driver().Info().Name != bInfo.Backend {
-			return fmt.Errorf("Optimized backup storage driver %q differs from the target storage pool driver %q", bInfo.Backend, pool.Driver().Info().Name)
-		}
+		defer func() {
+			_ = backupFile.Close()
+			_ = os.Remove(backupFile.Name())
+		}()
 
-		// Dump tarball to storage.
-		err = pool.CreateCustomVolumeFromBackup(*bInfo, backupFile, backup.DefaultBackupPrefix, nil)
+		var budget int64
+		var projectConfig map[string]string
+		err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
+			budget, err = project.GetSpaceBudget(tx, projectName)
+			if err != nil {
+				return err
+			}
+
+			dbProject, err := dbCluster.GetProject(ctx, tx.Tx(), projectName)
+			if err != nil {
+				return err
+			}
+
+			projectConfig, err = dbCluster.GetProjectConfig(ctx, tx.Tx(), dbProject.ID)
+
+			return err
+		})
 		if err != nil {
-			return fmt.Errorf("Create custom volume from backup: %w", err)
+			return err
 		}
 
-		runReverter.Success()
-		return nil
+		httpClient, err := localUtil.HTTPClient("", s.Proxy)
+		if err != nil {
+			return err
+		}
+
+		// Redirects must stay within the project's allowed backup servers.
+		httpClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("Stopped after 10 redirects")
+			}
+
+			// Replicate the headers.
+			req.Header = via[len(via)-1].Header
+
+			return project.CheckBackupSourceURL(projectConfig, req.URL)
+		}
+
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sourceURL, nil)
+		if err != nil {
+			return err
+		}
+
+		httpReq.Header.Set("User-Agent", version.UserAgent)
+
+		resp, err := httpClient.Do(httpReq)
+		if err != nil {
+			return redactURLError(err)
+		}
+
+		defer logger.WarnOnError(resp.Body.Close, "Failed to close backup download")
+
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("Unable to fetch %q: %s", redactURL(resp.Request.URL), resp.Status)
+		}
+
+		body := &ioprogress.ProgressReader{
+			ReadCloser: resp.Body,
+			Tracker: &ioprogress.ProgressTracker{
+				Length: resp.ContentLength,
+				Handler: func(percent int64, speed int64) {
+					_ = op.ExtendMetadata(map[string]any{"download_progress": fmt.Sprintf("%d%% (%s/s)", percent, units.GetByteSizeString(speed, 2))})
+				},
+			},
+		}
+
+		_, err = util.SafeCopy(internalIO.NewQuotaWriter(backupFile, budget), body)
+		if err != nil {
+			return redactURLError(err)
+		}
+
+		tarFile, err := convertSquashfsBackup(backupFile, budget)
+		if err != nil {
+			return err
+		}
+
+		backupFile = tarFile
+
+		bInfo, err := parseVolumeBackupInfo(ctx, s, backupFile, projectName, poolName, volName, budget)
+		if err != nil {
+			return err
+		}
+
+		return restoreVolumeFromBackup(s, bInfo, backupFile)
 	}
 
 	resources := map[string][]api.URL{}
-	resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", bInfo.Pool, "volumes", string(bInfo.Type), bInfo.Name)}
+	if volName != "" {
+		resources["storage_volumes"] = []api.URL{*api.NewURL().Path(version.APIVersion, "storage-pools", poolName, "volumes", db.StoragePoolVolumeTypeNameCustom, volName)}
+	}
 
-	op, err := operations.OperationCreate(s, requestProjectName, operations.OperationClassTask, operationtype.CustomVolumeBackupRestore, resources, nil, run, nil, nil, r)
+	op, err := operations.OperationCreate(s, requestProjectName, operations.OperationClassTask, operationtype.CustomVolumeBackupRestore, resources, nil, run, onCancel, nil, r)
 	if err != nil {
+		cancelDownload()
 		return response.InternalError(err)
 	}
 
-	reverter.Success()
 	return operations.OperationResponse(op)
+}
+
+// redactURL drops the query string, which holds the credential of a signed URL.
+func redactURL(u *url.URL) string {
+	redacted := *u
+	redacted.User = nil
+	redacted.RawQuery = ""
+
+	return redacted.String()
+}
+
+func redactURLError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		u, parseErr := url.Parse(urlErr.URL)
+		if parseErr == nil {
+			urlErr.URL = redactURL(u)
+		}
+	}
+
+	return err
 }

@@ -261,16 +261,21 @@ static void *posix_entry_next(void *value)
 static pid_t do_clone(int (*fn)(void *), void *arg, int flags)
 {
 	void *stack;
+	pid_t pid;
 
 	stack = malloc(__STACK_SIZE);
 	if (!stack)
 		return -ENOMEM;
 
 #ifdef __ia64__
-	return __clone2(fn, stack, __STACK_SIZE, flags | SIGCHLD, arg, NULL);
+	pid = __clone2(fn, stack, __STACK_SIZE, flags | SIGCHLD, arg, NULL);
 #else
-	return clone(fn, stack + __STACK_SIZE, flags | SIGCHLD, arg, NULL);
+	pid = clone(fn, stack + __STACK_SIZE, flags | SIGCHLD, arg, NULL);
 #endif
+
+	// The child runs on its own copy of the address space.
+	free(stack);
+	return pid;
 }
 
 static int get_userns_fd_cb(void *data)
@@ -699,9 +704,10 @@ const (
 )
 
 // CanIdmapMount checks if the provided path and filesystem can use VFS idmapped mounts.
-func CanIdmapMount(path string, fstype string) bool {
+// An error means the probe itself couldn't run, so the answer isn't known.
+func CanIdmapMount(path string, fstype string) (bool, error) {
 	if util.IsTrue(os.Getenv("INCUS_IDMAPPED_MOUNTS_DISABLE")) {
-		return false
+		return false, nil
 	}
 
 	cpath := C.CString(path)
@@ -709,5 +715,10 @@ func CanIdmapMount(path string, fstype string) bool {
 	cfstype := C.CString(fstype)
 	defer C.free(unsafe.Pointer(cfstype))
 
-	return bool(C.create_detached_idmapped_mount(cpath, cfstype) == 0)
+	ret := C.create_detached_idmapped_mount(cpath, cfstype)
+	if ret == -C.EBADF {
+		return false, errors.New("Failed to create the user namespace for the probe")
+	}
+
+	return ret == 0, nil
 }

@@ -1,6 +1,7 @@
 package device
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,11 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	deviceConfig "github.com/lxc/incus/v7/internal/server/device/config"
 	"github.com/lxc/incus/v7/internal/server/instance"
 	"github.com/lxc/incus/v7/internal/server/instance/instancetype"
 	"github.com/lxc/incus/v7/internal/server/ip"
 	"github.com/lxc/incus/v7/internal/server/network"
+	"github.com/lxc/incus/v7/internal/server/network/acl"
+	addressSet "github.com/lxc/incus/v7/internal/server/network/address-set"
+	"github.com/lxc/incus/v7/internal/server/project"
 	localUtil "github.com/lxc/incus/v7/internal/server/util"
 	"github.com/lxc/incus/v7/shared/logger"
 	"github.com/lxc/incus/v7/shared/revert"
@@ -26,6 +32,9 @@ var nicRoutedIPGateway = map[string]net.IP{
 	"ipv4": net.IPv4(169, 254, 0, 1),                                  // 169.254.0.1
 	"ipv6": {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01}, // fe80::1
 }
+
+// nicRoutedHostHwaddr is the host-side MAC, the same on all hosts so the guest's gateway neighbor entry survives live migrations.
+var nicRoutedHostHwaddr = net.HardwareAddr{0xee, 0xee, 0xee, 0xee, 0xee, 0xee}
 
 type nicRouted struct {
 	deviceCommon
@@ -45,7 +54,7 @@ func (d *nicRouted) UpdatableFields(oldDevice Type) []string {
 		return []string{}
 	}
 
-	return []string{"limits.ingress", "limits.egress", "limits.max", "limits.ingress.burst", "limits.egress.burst", "limits.max.burst", "limits.ingress.bucket", "limits.egress.bucket", "limits.max.bucket", "limits.priority", "queue.discipline", "queue.discipline.attach", "connected"}
+	return []string{"limits.ingress", "limits.egress", "limits.max", "limits.ingress.burst", "limits.egress.burst", "limits.max.burst", "limits.ingress.bucket", "limits.egress.bucket", "limits.max.bucket", "limits.priority", "queue.discipline", "queue.discipline.attach", "connected", "security.acls", "security.acls.default.ingress.action", "security.acls.default.egress.action", "security.acls.default.ingress.logged", "security.acls.default.egress.logged"}
 }
 
 // validateConfig checks the supplied config for correctness.
@@ -325,6 +334,45 @@ func (d *nicRouted) validateConfig(instConf instance.ConfigReader, partialValida
 		//  required: no
 		//  shortdesc: Whether the NIC is connected to the host network
 		"connected",
+
+		// gendoc:generate(entity=devices, group=nic_routed, key=security.acls)
+		//
+		// ---
+		//  type: string
+		//  shortdesc: Comma-separated list of network ACLs to apply
+		"security.acls",
+
+		// gendoc:generate(entity=devices, group=nic_routed, key=security.acls.default.ingress.action)
+		//
+		// ---
+		//  type: string
+		//  default: reject
+		//  shortdesc: Action to use for ingress traffic that doesn't match any ACL rule (`reject` drops ingress traffic)
+		"security.acls.default.ingress.action",
+
+		// gendoc:generate(entity=devices, group=nic_routed, key=security.acls.default.egress.action)
+		//
+		// ---
+		//  type: string
+		//  default: reject
+		//  shortdesc: Action to use for egress traffic that doesn't match any ACL rule
+		"security.acls.default.egress.action",
+
+		// gendoc:generate(entity=devices, group=nic_routed, key=security.acls.default.ingress.logged)
+		//
+		// ---
+		//  type: bool
+		//  default: false
+		//  shortdesc: Whether to log ingress traffic that doesn't match any ACL rule
+		"security.acls.default.ingress.logged",
+
+		// gendoc:generate(entity=devices, group=nic_routed, key=security.acls.default.egress.logged)
+		//
+		// ---
+		//  type: bool
+		//  default: false
+		//  shortdesc: Whether to log egress traffic that doesn't match any ACL rule
+		"security.acls.default.egress.logged",
 	}
 
 	rules := nicValidationRules(requiredFields, optionalFields, instConf)
@@ -363,6 +411,19 @@ func (d *nicRouted) validateConfig(instConf instance.ConfigReader, partialValida
 	rules["ipv6.host_tables"] = validate.Optional(validate.IsListOf(validate.IsInRange(0, 255)))
 	rules["gvrp"] = validate.Optional(validate.IsBool)
 	rules["vrf"] = validate.Optional(validate.IsAny)
+	// Also checks generated MAC addresses, as network.hwaddr_pattern can produce the host-side one.
+	rules["hwaddr"] = validate.Optional(validate.IsNetworkMAC, func(value string) error {
+		hwaddr, err := net.ParseMAC(value)
+		if err != nil {
+			return err
+		}
+
+		if bytes.Equal(hwaddr, nicRoutedHostHwaddr) {
+			return fmt.Errorf("MAC address %q is reserved for the host side of routed NICs", value)
+		}
+
+		return nil
+	})
 
 	err = d.config.Validate(rules)
 	if err != nil {
@@ -406,6 +467,38 @@ func (d *nicRouted) validateConfig(instConf instance.ConfigReader, partialValida
 	// Ensure that VLAN setting is only used with parent setting.
 	if d.config["parent"] == "" && d.config["vlan"] != "" {
 		return errors.New("The vlan setting can only be used when combined with a parent interface")
+	}
+
+	// Check the security ACL(s) and their default actions.
+	if d.config["security.acls"] != "" {
+		if d.state.Firewall.String() != "nftables" {
+			return errors.New("Security ACLs are only supported when using nftables firewall")
+		}
+
+		// A routed NIC has no network, so its ACLs come from the instance's effective network project.
+		networkProjectName, _, err := project.NetworkProject(d.state.DB.Cluster, instConf.Project().Name)
+		if err != nil {
+			return fmt.Errorf("Failed loading network project name: %w", err)
+		}
+
+		aclNames := util.SplitNTrimSpace(d.config["security.acls"], ",", -1, true)
+
+		err = acl.Exists(d.state, networkProjectName, aclNames...)
+		if err != nil {
+			return err
+		}
+
+		err = acl.ValidateFirewallACLs(d.state, networkProjectName, aclNames...)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, direction := range []string{"ingress", "egress"} {
+		err = acl.ValidateFirewallAction(d.config[fmt.Sprintf("security.acls.default.%s.action", direction)])
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -620,7 +713,7 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 			return nil, err
 		}
 
-		peerName, mtu, err = networkCreateVethPair(saveData["host_name"], d.config)
+		peerName, mtu, err = networkCreateVethPair(saveData["host_name"], nicRoutedHostHwaddr, d.config)
 	} else if d.inst.Type() == instancetype.VM {
 		err = d.generateAndPersistHostName(saveData, "tap")
 		if err != nil {
@@ -628,7 +721,7 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 		}
 
 		peerName = saveData["host_name"] // VMs use the host_name to link to the TAP FD.
-		mtu, err = networkCreateTap(saveData["host_name"], d.config)
+		mtu, err = networkCreateTap(saveData["host_name"], nicRoutedHostHwaddr, d.config)
 	}
 
 	if err != nil {
@@ -662,6 +755,18 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 	err = d.state.Firewall.InstanceSetupRPFilter(d.inst.Project().Name, d.inst.Name(), d.name, saveData["host_name"])
 	if err != nil {
 		return nil, fmt.Errorf("Error setting up reverse path filter: %w", err)
+	}
+
+	reverter.Add(func() { _ = d.state.Firewall.InstanceClearRPFilter(d.inst.Project().Name, d.inst.Name(), d.name) })
+
+	// Apply the network ACLs before the host routes attract any traffic.
+	if d.config["security.acls"] != "" {
+		err = d.setFilters(d.config)
+		if err != nil {
+			return nil, err
+		}
+
+		reverter.Add(func() { d.removeFilters() })
 	}
 
 	// Perform host-side address configuration.
@@ -701,77 +806,14 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 			}
 		}
 
-		getTables := func() []string {
-			// New plural form – honour exactly what the user gives.
-			v := d.config[fmt.Sprintf("%s.host_tables", keyPrefix)]
-			if v != "" {
-				return util.SplitNTrimSpace(v, ",", -1, true)
-			}
-
-			// Legacy – single key: include it plus 254.
-			v = d.config[fmt.Sprintf("%s.host_table", keyPrefix)]
-			if v != "" {
-				if v == "254" {
-					return []string{"254"} // user asked for main only
+		// Add neighbor proxy entries on the parent interface.
+		if d.effectiveParentName != "" {
+			for _, addrStr := range addresses {
+				address := net.ParseIP(addrStr)
+				if address == nil {
+					return nil, fmt.Errorf("Invalid address %q", addrStr)
 				}
 
-				return []string{v, "254"} // custom + main
-			}
-
-			// Default – main only.
-			return []string{"254"}
-		}
-
-		tables := getTables()
-
-		// Perform per-address host-side configuration (static routes and neighbor proxy entries).
-		for _, addrStr := range addresses {
-			// Apply host-side static routes to main routing table or VRF.
-
-			address := net.ParseIP(addrStr)
-			if address == nil {
-				return nil, fmt.Errorf("Invalid address %q", addrStr)
-			}
-
-			// If a VRF is set we still add a route into the VRF's own table (empty Table value).
-			if d.config["vrf"] != "" {
-				r := ip.Route{
-					DevName: saveData["host_name"],
-					Route: &net.IPNet{
-						IP:   address,
-						Mask: net.CIDRMask(subnetSize, subnetSize),
-					},
-					Table:  "",
-					Family: ipFamilyArg,
-					VRF:    d.config["vrf"],
-				}
-
-				err = r.Add()
-				if err != nil {
-					return nil, fmt.Errorf("Failed adding host route %q: %w", r.Route, err)
-				}
-			}
-
-			// Add routes to all requested tables.
-			for _, tbl := range tables {
-				r := ip.Route{
-					DevName: saveData["host_name"],
-					Route: &net.IPNet{
-						IP:   address,
-						Mask: net.CIDRMask(subnetSize, subnetSize),
-					},
-					Table:  tbl,
-					Family: ipFamilyArg,
-				}
-
-				err = r.Add()
-				if err != nil {
-					return nil, fmt.Errorf("Failed adding host route %q to table %q: %w", r.Route, r.Table, err)
-				}
-			}
-
-			// If there is a parent interface, add neighbor proxy entry.
-			if d.effectiveParentName != "" {
 				np := ip.NeighProxy{
 					DevName: d.neighProxyDevice(address),
 					Addr:    address,
@@ -785,59 +827,6 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 				reverter.Add(func() { _ = np.Delete() })
 			}
 		}
-
-		if d.config[fmt.Sprintf("%s.routes", keyPrefix)] != "" {
-			routes := util.SplitNTrimSpace(d.config[fmt.Sprintf("%s.routes", keyPrefix)], ",", -1, true)
-
-			if len(addresses) == 0 {
-				return nil, fmt.Errorf("%s.routes requires %s.address to be set", keyPrefix, keyPrefix)
-			}
-
-			viaAddress := net.ParseIP(addresses[0])
-			if viaAddress == nil {
-				return nil, fmt.Errorf("Invalid address %q", addresses[0])
-			}
-
-			// Add routes
-			for _, routeStr := range routes {
-				route, err := ip.ParseIPNet(routeStr)
-				if err != nil {
-					return nil, fmt.Errorf("Invalid route %q: %w", routeStr, err)
-				}
-				// If a VRF is set we still add a route into the VRF's own table (empty Table value).
-				if d.config["vrf"] != "" {
-					r := ip.Route{
-						DevName: saveData["host_name"],
-						Route:   route,
-						Table:   "",
-						Family:  ipFamilyArg,
-						Via:     viaAddress,
-						VRF:     d.config["vrf"],
-					}
-
-					err = r.Add()
-					if err != nil {
-						return nil, fmt.Errorf("Failed adding route %q: %w", r.Route, err)
-					}
-				}
-
-				// Add routes to all requested tables.
-				for _, tbl := range tables {
-					r := ip.Route{
-						DevName: saveData["host_name"],
-						Route:   route,
-						Table:   tbl,
-						Family:  ipFamilyArg,
-						Via:     viaAddress,
-					}
-
-					err = r.Add()
-					if err != nil {
-						return nil, fmt.Errorf("Failed adding route %q to table %q: %w", r.Route, r.Table, err)
-					}
-				}
-			}
-		}
 	}
 
 	err = d.volatileSet(saveData)
@@ -847,6 +836,17 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 
 	// Perform instance NIC configuration.
 	runConf := deviceConfig.RunConfig{}
+
+	// The host routes attract traffic, so a VM only gets them once it runs (after a live migration's hand-over),
+	// and as soon as it does.
+	if d.inst.Type() == instancetype.VM {
+		runConf.RunningHooks = []func() error{d.setupHostRoutes}
+	} else {
+		err = d.setupHostRoutes()
+		if err != nil {
+			return nil, err
+		}
+	}
 	runConf.NetworkInterface = []deviceConfig.RunConfigItem{
 		{Key: "type", Value: "phys"},
 		{Key: "name", Value: d.config["name"]},
@@ -903,6 +903,190 @@ func (d *nicRouted) Start() (*deviceConfig.RunConfig, error) {
 	return &runConf, nil
 }
 
+// hostTables returns the routing tables the host routes of an IP family go into.
+func (d *nicRouted) hostTables(keyPrefix string) []string {
+	// New plural form, honor exactly what the user gives.
+	v := d.config[fmt.Sprintf("%s.host_tables", keyPrefix)]
+	if v != "" {
+		return util.SplitNTrimSpace(v, ",", -1, true)
+	}
+
+	// Legacy single key, include it plus 254.
+	v = d.config[fmt.Sprintf("%s.host_table", keyPrefix)]
+	if v != "" {
+		if v == "254" {
+			return []string{"254"} // user asked for main only
+		}
+
+		return []string{v, "254"} // custom + main
+	}
+
+	// Default, main only.
+	return []string{"254"}
+}
+
+// nicRoutedHostRoute is a route the host sends to the instance through its host-side interface.
+type nicRoutedHostRoute struct {
+	route  *net.IPNet
+	via    net.IP
+	family ip.Family
+	tables []string
+}
+
+// hostRoutes returns the host routes for the configured addresses and routes.
+func (d *nicRouted) hostRoutes() ([]nicRoutedHostRoute, error) {
+	routes := []nicRoutedHostRoute{}
+
+	for _, keyPrefix := range []string{"ipv4", "ipv6"} {
+		subnetSize := 32
+		ipFamilyArg := ip.FamilyV4
+		if keyPrefix == "ipv6" {
+			subnetSize = 128
+			ipFamilyArg = ip.FamilyV6
+		}
+
+		tables := d.hostTables(keyPrefix)
+		addresses := util.SplitNTrimSpace(d.config[fmt.Sprintf("%s.address", keyPrefix)], ",", -1, true)
+
+		for _, addrStr := range addresses {
+			address := net.ParseIP(addrStr)
+			if address == nil {
+				return nil, fmt.Errorf("Invalid address %q", addrStr)
+			}
+
+			routes = append(routes, nicRoutedHostRoute{
+				route:  &net.IPNet{IP: address, Mask: net.CIDRMask(subnetSize, subnetSize)},
+				family: ipFamilyArg,
+				tables: tables,
+			})
+		}
+
+		if d.config[fmt.Sprintf("%s.routes", keyPrefix)] == "" {
+			continue
+		}
+
+		if len(addresses) == 0 {
+			return nil, fmt.Errorf("%s.routes requires %s.address to be set", keyPrefix, keyPrefix)
+		}
+
+		viaAddress := net.ParseIP(addresses[0])
+		if viaAddress == nil {
+			return nil, fmt.Errorf("Invalid address %q", addresses[0])
+		}
+
+		for _, routeStr := range util.SplitNTrimSpace(d.config[fmt.Sprintf("%s.routes", keyPrefix)], ",", -1, true) {
+			route, err := ip.ParseIPNet(routeStr)
+			if err != nil {
+				return nil, fmt.Errorf("Invalid route %q: %w", routeStr, err)
+			}
+
+			routes = append(routes, nicRoutedHostRoute{
+				route:  route,
+				via:    viaAddress,
+				family: ipFamilyArg,
+				tables: tables,
+			})
+		}
+	}
+
+	return routes, nil
+}
+
+// setupHostRoutes adds the host routes for the instance's addresses and its static routes.
+func (d *nicRouted) setupHostRoutes() error {
+	routes, err := d.hostRoutes()
+	if err != nil {
+		return err
+	}
+
+	for _, r := range routes {
+		err := d.addHostRoute(r.route, r.via, r.family, r.tables)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// MigrationHandOverReverted restores the host routes when the target of a live migration failed to
+// take the instance over and it resumes here.
+func (d *nicRouted) MigrationHandOverReverted() error {
+	networkVethFillFromVolatile(d.config, d.volatileGet())
+
+	return d.setupHostRoutes()
+}
+
+// MigrationHandedOver removes the host routes once a live migration has handed the instance over to
+// its target, so this host stops attracting the instance's traffic while the target takes over.
+func (d *nicRouted) MigrationHandedOver() error {
+	networkVethFillFromVolatile(d.config, d.volatileGet())
+
+	routes, err := d.hostRoutes()
+	if err != nil {
+		return err
+	}
+
+	errs := []error{}
+	for _, r := range routes {
+		targets := make([]ip.Route, 0, len(r.tables)+1)
+		if d.config["vrf"] != "" {
+			targets = append(targets, ip.Route{DevName: d.config["host_name"], Route: r.route, Family: r.family, Via: r.via, VRF: d.config["vrf"]})
+		}
+
+		for _, tbl := range r.tables {
+			targets = append(targets, ip.Route{DevName: d.config["host_name"], Route: r.route, Table: tbl, Family: r.family, Via: r.via})
+		}
+
+		for _, target := range targets {
+			err := target.Delete()
+			if err != nil && !errors.Is(err, unix.ESRCH) {
+				errs = append(errs, err)
+			}
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// addHostRoute adds a route through the host interface to the VRF and to every requested table.
+// Existing routes are replaced so a leftover or learned route can't block the start.
+func (d *nicRouted) addHostRoute(route *net.IPNet, via net.IP, family ip.Family, tables []string) error {
+	// If a VRF is set we still add a route into the VRF's own table (empty Table value).
+	if d.config["vrf"] != "" {
+		r := ip.Route{
+			DevName: d.config["host_name"],
+			Route:   route,
+			Table:   "",
+			Family:  family,
+			Via:     via,
+			VRF:     d.config["vrf"],
+		}
+
+		err := r.Replace()
+		if err != nil {
+			return fmt.Errorf("Failed adding host route %q: %w", r.Route, err)
+		}
+	}
+
+	for _, tbl := range tables {
+		r := ip.Route{
+			DevName: d.config["host_name"],
+			Route:   route,
+			Table:   tbl,
+			Family:  family,
+			Via:     via,
+		}
+
+		err := r.Replace()
+		if err != nil {
+			return fmt.Errorf("Failed adding host route %q to table %q: %w", r.Route, r.Table, err)
+		}
+	}
+
+	return nil
+}
+
 // setupParentSysctls configures the required sysctls on the parent to allow l2proxy to work.
 // Because of our policy not to modify sysctls on existing interfaces, this should only be called
 // if we created the parent interface.
@@ -954,10 +1138,69 @@ func (d *nicRouted) Update(oldDevices deviceConfig.Devices, isRunning bool) erro
 			return err
 		}
 
+		// Apply the network ACLs (also on ACL changes, through a device reload), or remove them if unset.
+		if d.config["security.acls"] != "" {
+			err = d.setFilters(d.config)
+			if err != nil {
+				return err
+			}
+		} else if oldDevices[d.name]["security.acls"] != "" {
+			d.removeFilters()
+		}
+
 		return d.setNICLink()
 	}
 
 	return nil
+}
+
+// setFilters applies the network ACLs in security.acls to the host-side interface.
+func (d *nicRouted) setFilters(config deviceConfig.Device) error {
+	if config["security.acls"] == "" {
+		return nil
+	}
+
+	if config["host_name"] == "" {
+		return errors.New("Failed to set network filters: require host_name defined")
+	}
+
+	networkProjectName, _, err := project.NetworkProject(d.state.DB.Cluster, d.inst.Project().Name)
+	if err != nil {
+		return fmt.Errorf("Failed loading network project name: %w", err)
+	}
+
+	aclNames := util.SplitNTrimSpace(config["security.acls"], ",", -1, true)
+
+	aclRules, err := acl.FirewallACLRules(d.state, d.name, networkProjectName, config)
+	if err != nil {
+		return err
+	}
+
+	// The rules of a routed NIC live in the inet table, so its address sets must be there too.
+	err = addressSet.FirewallApplyAddressSetsForACLRules(d.state, "inet", networkProjectName, aclNames)
+	if err != nil {
+		return err
+	}
+
+	err = d.state.Firewall.InstanceSetupRoutedFilter(d.inst.Project().Name, d.inst.Name(), d.name, config["host_name"], config["vrf"] != "", aclRules)
+	if err != nil {
+		return fmt.Errorf("Failed setting up network ACLs: %w", err)
+	}
+
+	return nil
+}
+
+// removeFilters removes the network ACL rules of the NIC, and the address sets no rule uses anymore.
+func (d *nicRouted) removeFilters() {
+	err := d.state.Firewall.InstanceClearRoutedFilter(d.inst.Project().Name, d.inst.Name(), d.name)
+	if err != nil {
+		d.logger.Error("Failed to remove network ACL filters", logger.Ctx{"err": err})
+	}
+
+	err = d.state.Firewall.NetworkDeleteAddressSetsIfUnused("inet")
+	if err != nil {
+		d.logger.Error("Failed to remove unused network address sets", logger.Ctx{"err": err})
+	}
 }
 
 // Stop is run when the device is removed from the instance.
@@ -1034,6 +1277,9 @@ func (d *nicRouted) postStop() error {
 	if err != nil {
 		errs = append(errs, err)
 	}
+
+	// Remove network ACL filters, including those of ACLs no longer in the config.
+	d.removeFilters()
 
 	if len(errs) > 0 {
 		return fmt.Errorf("%v", errs)

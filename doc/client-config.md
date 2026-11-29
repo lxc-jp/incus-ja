@@ -28,6 +28,7 @@ defaults:
   console_type: ""
   console_spice_command: ""
   no_color: false
+  webui_path: ""
 ```
 
 ## `remotes`
@@ -85,3 +86,6 @@ OCIサービス認証を処理するヘルパーコマンドを定義します�
 
 ### `no_color`
 CLIのカラー表示を無効化します。
+
+### `webui_path`
+サーバーで提供される[`incus webui`](incus_webui.md)のウェブUIの代わりに提供するローカルのコピーへのパス。これは`--path`フラグと`INCUS_UI`環境変数で上書きされます。

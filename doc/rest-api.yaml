@@ -38,6 +38,21 @@ definitions:
         title: ApplicationAction defines a generic struct that can be used when triggering an application-specific action.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
+    BackupSource:
+        properties:
+            type:
+                description: Source type
+                example: url
+                type: string
+                x-go-name: Type
+            url:
+                description: URL of the backup tarball (for url)
+                example: https://storage.googleapis.com/my-bucket/backup.tar.gz?X-Goog-Signature=abcd
+                type: string
+                x-go-name: URL
+        title: BackupSource represents a remote backup to import.
+        type: object
+        x-go-package: github.com/lxc/incus/v7/shared/api
     BackupTarget:
         properties:
             access_key:
@@ -830,6 +845,175 @@ definitions:
         title: DebugLVM represents LVM debug information for the system.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugNetworkDumpTraffic:
+        properties:
+            duration:
+                description: Seconds to capture for, defaults to 10 if unset, 0 captures until the request is canceled.
+                format: int64
+                type: integer
+                x-go-name: Duration
+            filter:
+                description: Capture filter expression in tcpdump syntax.
+                type: string
+                x-go-name: Filter
+            format:
+                description: Output format, either "text" (default) or "pcap".
+                type: string
+                x-go-name: Format
+            interface:
+                description: Interface to capture on, defaults to all interfaces.
+                type: string
+                x-go-name: Interface
+        title: DebugNetworkDumpTraffic defines the arguments for a network traffic dump request.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugNetworkPing:
+        properties:
+            count:
+                description: Number of packets to send, defaults to 10 if unset, 0 pings until the request is canceled.
+                format: int64
+                type: integer
+                x-go-name: Count
+            family:
+                description: Address family to use, either "ipv4" or "ipv6", automatically selected if unset.
+                type: string
+                x-go-name: Family
+            interface:
+                description: Interface to send from, automatically selected if unset.
+                type: string
+                x-go-name: Interface
+            interval:
+                description: Seconds to wait between packets.
+                format: double
+                type: number
+                x-go-name: Interval
+            numeric:
+                description: Don't resolve addresses to names.
+                type: boolean
+                x-go-name: Numeric
+            pmtu_discovery:
+                description: Path MTU discovery strategy, one of "do", "dont", "want" or "probe".
+                type: string
+                x-go-name: PMTUDiscovery
+            size:
+                description: Payload size in bytes.
+                format: int64
+                type: integer
+                x-go-name: Size
+            target:
+                description: Host name or address to ping.
+                type: string
+                x-go-name: Target
+        title: DebugNetworkPing defines the arguments for a network ping request.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugNetworkRoutes:
+        properties:
+            ipv4_routes:
+                items:
+                    additionalProperties: {}
+                    type: object
+                type: array
+                x-go-name: IPv4Routes
+            ipv4_rules:
+                items:
+                    additionalProperties: {}
+                    type: object
+                type: array
+                x-go-name: IPv4Rules
+            ipv6_routes:
+                items:
+                    additionalProperties: {}
+                    type: object
+                type: array
+                x-go-name: IPv6Routes
+            ipv6_rules:
+                items:
+                    additionalProperties: {}
+                    type: object
+                type: array
+                x-go-name: IPv6Rules
+        title: DebugNetworkRoutes holds the routing policy rules and tables as reported by iproute2.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugNetworkSpeedTest:
+        properties:
+            bitrate:
+                description: Target bitrate in bits per second with an optional K, M or G suffix, 0 for unlimited.
+                type: string
+                x-go-name: Bitrate
+            duration:
+                description: Seconds to test for, defaults to 10 if unset, 0 tests until the request is canceled.
+                format: int64
+                type: integer
+                x-go-name: Duration
+            family:
+                description: Address family to use, either "ipv4" or "ipv6", automatically selected if unset.
+                type: string
+                x-go-name: Family
+            format:
+                description: Output format, either "json" (default) or "text".
+                type: string
+                x-go-name: Format
+            interface:
+                description: Interface to send from, automatically selected if unset.
+                type: string
+                x-go-name: Interface
+            parallel:
+                description: Number of parallel connections to test with, defaults to 1.
+                format: int64
+                type: integer
+                x-go-name: Parallel
+            port:
+                description: Port of the iperf3 server, defaults to 5201.
+                format: int64
+                type: integer
+                x-go-name: Port
+            protocol:
+                description: Protocol to test with, either "tcp" (default) or "udp".
+                type: string
+                x-go-name: Protocol
+            reverse:
+                description: Measure the download rather than upload bandwidth.
+                type: boolean
+                x-go-name: Reverse
+            target:
+                description: Host name or address of the iperf3 server.
+                type: string
+                x-go-name: Target
+        title: DebugNetworkSpeedTest defines the arguments for a network speed test request.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugNetworkTrace:
+        properties:
+            count:
+                description: Number of probes to send to each hop, defaults to 10 if unset, 0 traces until the request is canceled.
+                format: int64
+                type: integer
+                x-go-name: Count
+            family:
+                description: Address family to use, either "ipv4" or "ipv6", automatically selected if unset.
+                type: string
+                x-go-name: Family
+            format:
+                description: Output format, either "json" (default) or "text".
+                type: string
+                x-go-name: Format
+            interface:
+                description: Interface to send from, automatically selected if unset.
+                type: string
+                x-go-name: Interface
+            numeric:
+                description: Don't resolve addresses to names.
+                type: boolean
+                x-go-name: Numeric
+            target:
+                description: Host name or address to trace the path to.
+                type: string
+                x-go-name: Target
+        title: DebugNetworkTrace defines the arguments for a network trace request.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
     DebugReport:
         properties:
             media_type:
@@ -861,6 +1045,26 @@ definitions:
             value:
                 x-go-name: Value
         title: DebugReportMetric represents a single metric from a systemd-report report.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    DebugStorageTrace:
+        properties:
+            actions:
+                description: I/O categories to trace using blktrace names such as "discard" or "write", defaults to all of them.
+                items:
+                    type: string
+                type: array
+                x-go-name: Actions
+            device:
+                description: Block device to trace, either a device name or a path under /dev.
+                type: string
+                x-go-name: Device
+            duration:
+                description: Seconds to trace for, defaults to 10 if unset, 0 traces until the request is canceled.
+                format: int64
+                type: integer
+                x-go-name: Duration
+        title: DebugStorageTrace defines the arguments for a block device trace request.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     DevicesMap:
@@ -1610,10 +1814,6 @@ definitions:
         x-go-package: github.com/lxc/incus/v7/shared/api
     InitNetworksProjectPost:
         properties:
-            Project:
-                description: Project in which the network will reside
-                example: default
-                type: string
             config:
                 $ref: '#/definitions/ConfigMap'
             description:
@@ -1629,6 +1829,11 @@ definitions:
                 example: mybr1
                 type: string
                 x-go-name: Name
+            project:
+                description: Project in which the network will reside
+                example: default
+                type: string
+                x-go-name: Project
             type:
                 description: The network type (refer to doc/networks.md)
                 example: bridge
@@ -1699,10 +1904,6 @@ definitions:
         x-go-package: github.com/lxc/incus/v7/shared/api
     InitProfileProjectPost:
         properties:
-            Project:
-                description: Project in which the profile will reside
-                example: default
-                type: string
             config:
                 $ref: '#/definitions/ConfigMap'
             description:
@@ -1717,19 +1918,16 @@ definitions:
                 example: foo
                 type: string
                 x-go-name: Name
+            project:
+                description: Project in which the profile will reside
+                example: default
+                type: string
+                x-go-name: Project
         title: InitProfileProjectPost represents the fields of a new profile along with its associated project.
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
     InitStorageVolumesProjectPost:
         properties:
-            Pool:
-                description: Storage pool in which the volume will reside
-                example: default
-                type: string
-            Project:
-                description: Project in which the volume will reside
-                example: default
-                type: string
             config:
                 $ref: '#/definitions/ConfigMap'
             content_type:
@@ -1753,6 +1951,16 @@ definitions:
                 example: foo
                 type: string
                 x-go-name: Name
+            pool:
+                description: Storage pool in which the volume will reside
+                example: default
+                type: string
+                x-go-name: Pool
+            project:
+                description: Project in which the volume will reside
+                example: default
+                type: string
+                x-go-name: Project
             restore:
                 description: |-
                     Name of a snapshot to restore
@@ -2224,20 +2432,6 @@ definitions:
         x-go-package: github.com/lxc/incus/v7/shared/api
     InstancePost:
         properties:
-            Config:
-                $ref: '#/definitions/ConfigMap'
-            Devices:
-                $ref: '#/definitions/DevicesMap'
-            Profiles:
-                description: |-
-                    List of profiles applied to the instance.
-
-                    API extension: instance_move_config
-                example:
-                    - default
-                items:
-                    type: string
-                type: array
             allow_inconsistent:
                 description: |-
                     AllowInconsistent allow inconsistent copies when migrating.
@@ -2246,11 +2440,23 @@ definitions:
                 example: false
                 type: boolean
                 x-go-name: AllowInconsistent
+            config:
+                $ref: '#/definitions/ConfigMap'
+            devices:
+                $ref: '#/definitions/DevicesMap'
             instance_only:
                 description: Whether snapshots should be discarded (migration only)
                 example: false
                 type: boolean
                 x-go-name: InstanceOnly
+            keep_paused:
+                description: |-
+                    Whether to leave the instance paused on the source once a live migration completes (migration only)
+
+                    API extension: instance_migration_keep_paused
+                example: false
+                type: boolean
+                x-go-name: KeepPaused
             live:
                 description: Whether to perform a live migration (migration only)
                 example: false
@@ -2274,6 +2480,17 @@ definitions:
                 example: baz
                 type: string
                 x-go-name: Pool
+            profiles:
+                description: |-
+                    List of profiles applied to the instance.
+
+                    API extension: instance_move_config
+                example:
+                    - default
+                items:
+                    type: string
+                type: array
+                x-go-name: Profiles
             project:
                 description: |-
                     Target project for local cross-project move
@@ -3081,6 +3298,23 @@ definitions:
         title: InstancesPut represents the fields available for a mass update.
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
+    License:
+        properties:
+            content:
+                type: string
+                x-go-name: Content
+            name:
+                type: string
+                x-go-name: Name
+            type:
+                $ref: '#/definitions/LicenseType'
+        title: License holds the license information for a single component of the system.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    LicenseType:
+        title: LicenseType defines a custom type for the kind of license entry.
+        type: string
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
     MetadataConfig:
         additionalProperties:
             additionalProperties:
@@ -3517,6 +3751,13 @@ definitions:
                     API extension: network_allocations_network
                 type: string
                 x-go-name: Network
+            project:
+                description: |-
+                    Project of the network
+
+                    API extension: network_allocations_project
+                type: string
+                x-go-name: Project
             type:
                 description: Type of the entity consuming the network address
                 type: string
@@ -4725,16 +4966,18 @@ definitions:
     ProjectStateResource:
         description: ProjectStateResource represents the state of a particular resource in a project
         properties:
-            Limit:
+            limit:
                 description: Limit for the resource (-1 if none)
                 example: 10
                 format: int64
                 type: integer
-            Usage:
+                x-go-name: Limit
+            usage:
                 description: Current usage for the resource
                 example: 4
                 format: int64
                 type: integer
+                x-go-name: Usage
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
     ProjectsPost:
@@ -5220,26 +5463,30 @@ definitions:
     ResourcesLoad:
         description: ResourcesLoad represents system load information
         properties:
-            Average1Min:
+            average1min:
                 description: Load average in the past minute
                 example: 0.69
                 format: double
                 type: number
-            Average5Min:
+                x-go-name: Average1Min
+            average5min:
                 description: Load average in the past 5 minutes
                 example: 1.1
                 format: double
                 type: number
-            Average10Min:
+                x-go-name: Average5Min
+            average10min:
                 description: Load average in the past 10 minutes
                 example: 1.29
                 format: double
                 type: number
-            Processes:
+                x-go-name: Average10Min
+            processes:
                 description: The number of active processes
                 example: 1234
                 format: int64
                 type: integer
+                x-go-name: Processes
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
     ResourcesMemory:
@@ -6434,27 +6681,30 @@ definitions:
     ServerStorageDriverInfo:
         description: ServerStorageDriverInfo represents the read-only info about a storage driver
         properties:
-            Name:
+            name:
                 description: |-
                     Name of the driver
 
                     API extension: server_supported_storage_drivers
                 example: zfs
                 type: string
-            Remote:
+                x-go-name: Name
+            remote:
                 description: |-
                     Whether the driver has remote volumes
 
                     API extension: server_supported_storage_drivers
                 example: false
                 type: boolean
-            Version:
+                x-go-name: Remote
+            version:
                 description: |-
                     Version of the driver
 
                     API extension: server_supported_storage_drivers
                 example: 0.8.4-1ubuntu11
                 type: string
+                x-go-name: Version
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
     ServerUntrusted:
@@ -6512,6 +6762,19 @@ definitions:
                 x-go-name: Public
         type: object
         x-go-package: github.com/lxc/incus/v7/shared/api
+    ServiceAction:
+        properties:
+            action:
+                type: string
+                x-go-name: Action
+            config:
+                additionalProperties:
+                    type: string
+                type: object
+                x-go-name: Config
+        title: ServiceAction defines a generic struct that can be used when triggering a service-specific action.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
     StatusCode:
         format: int64
         title: StatusCode represents a valid operation and container status.
@@ -7449,6 +7712,8 @@ definitions:
     StorageVolumeSource:
         description: StorageVolumeSource represents the creation source for a new storage volume
         properties:
+            backup:
+                $ref: '#/definitions/BackupSource'
             certificate:
                 description: |-
                     Certificate (for migration)
@@ -7527,7 +7792,7 @@ definitions:
                 type: object
                 x-go-name: Websockets
             type:
-                description: Source type (copy or migration)
+                description: Source type (copy, migration or backup)
                 example: copy
                 type: string
                 x-go-name: Type
@@ -7686,9 +7951,6 @@ definitions:
             disable_thermal_protection:
                 type: boolean
                 x-go-name: DisableThermalProtection
-            scaling_governor:
-                type: string
-                x-go-name: ScalingGovernor
         title: SystemKernelConfigCPU holds CPU-specific kernel configuration.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -7772,6 +8034,9 @@ definitions:
             pci_address:
                 type: string
                 x-go-name: PCIAddress
+            switchdev:
+                type: boolean
+                x-go-name: Switchdev
             vf_count:
                 format: int64
                 type: integer
@@ -7789,9 +8054,24 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemKernelState:
         properties:
+            clock:
+                $ref: '#/definitions/SystemKernelStateClock'
             memory:
                 $ref: '#/definitions/SystemKernelStateMemory'
         title: SystemKernelState represents state for the system's kernel-level configuration.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemKernelStateClock:
+        properties:
+            available_sources:
+                items:
+                    type: string
+                type: array
+                x-go-name: AvailableSources
+            source:
+                type: string
+                x-go-name: Source
+        title: SystemKernelStateClock reports the kernel timekeeping clock source.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemKernelStateMemory:
@@ -7816,14 +8096,14 @@ definitions:
                 format: int64
                 type: integer
                 x-go-name: Disksize
-            incompressed_size:
-                format: int64
-                type: integer
-                x-go-name: UncompressedSize
             total_memory_use:
                 format: int64
                 type: integer
                 x-go-name: TotalMemoryUse
+            uncompressed_size:
+                format: int64
+                type: integer
+                x-go-name: UncompressedSize
         title: SystemKernelStateMemoryZramSwap reports statistics about the configured zram-backed swap device, if present.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
@@ -7911,6 +8191,9 @@ definitions:
             lldp:
                 type: boolean
                 x-go-name: LLDP
+            lldp_receive_only:
+                type: boolean
+                x-go-name: LLDPReceiveOnly
             members:
                 items:
                     type: string
@@ -8070,6 +8353,11 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkEthernet:
         properties:
+            advertise:
+                items:
+                    type: string
+                type: array
+                x-go-name: Advertise
             disable_energy_efficient:
                 type: boolean
                 x-go-name: DisableEnergyEfficient
@@ -8085,6 +8373,9 @@ definitions:
             disable_ipv6_tso:
                 type: boolean
                 x-go-name: DisableIPv6TSO
+            half_duplex:
+                type: boolean
+                x-go-name: HalfDuplex
             rx_buffer_size:
                 type: string
                 x-go-name: RxBufferSize
@@ -8094,6 +8385,10 @@ definitions:
             rx_mini_buffer_size:
                 type: string
                 x-go-name: RxMiniBufferSize
+            speed:
+                format: int64
+                type: integer
+                x-go-name: Speed
             tx_buffer_size:
                 type: string
                 x-go-name: TxBufferSize
@@ -8151,6 +8446,9 @@ definitions:
             lldp:
                 type: boolean
                 x-go-name: LLDP
+            lldp_receive_only:
+                type: boolean
+                x-go-name: LLDPReceiveOnly
             mtu:
                 format: int64
                 type: integer
@@ -8269,9 +8567,17 @@ definitions:
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkLLDPState:
         properties:
+            capabilities:
+                items:
+                    type: string
+                type: array
+                x-go-name: Capabilities
             chassis_id:
                 type: string
                 x-go-name: ChassisID
+            description:
+                type: string
+                x-go-name: Description
             name:
                 type: string
                 x-go-name: Name
@@ -8281,7 +8587,24 @@ definitions:
             port_id:
                 type: string
                 x-go-name: PortID
+            vlan:
+                format: int64
+                type: integer
+                x-go-name: VLAN
         title: SystemNetworkLLDPState holds information about the LLDP state.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemNetworkLink:
+        properties:
+            name:
+                description: Interface name, or MAC address or device name of an interface or bond member
+                type: string
+                x-go-name: Name
+            state:
+                description: Either "up" or "down"
+                type: string
+                x-go-name: State
+        title: SystemNetworkLink defines a struct with information on which link to set up or down.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemNetworkProxy:
@@ -8536,6 +8859,86 @@ definitions:
                 type: string
                 x-go-name: NextBootVersion
         title: SystemNextBootVersion defines a struct that is used to specify what version of IncusOS to boot the next time the system starts.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPower:
+        properties:
+            config:
+                $ref: '#/definitions/SystemPowerConfig'
+            state:
+                $ref: '#/definitions/SystemPowerState'
+        title: SystemPower defines a struct to hold information about the system's power management configuration and its state.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerConfig:
+        properties:
+            cpu:
+                $ref: '#/definitions/SystemPowerConfigCPU'
+            screen:
+                $ref: '#/definitions/SystemPowerConfigScreen'
+        title: SystemPowerConfig holds power management related configuration for the system.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerConfigCPU:
+        properties:
+            energy_performance_preference:
+                type: string
+                x-go-name: EnergyPerformancePreference
+            scaling_governor:
+                type: string
+                x-go-name: ScalingGovernor
+        title: SystemPowerConfigCPU holds power management related configuration for CPU.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerConfigScreen:
+        properties:
+            blank_timeout:
+                format: int64
+                type: integer
+                x-go-name: BlankTimeout
+        title: SystemPowerConfigScreen holds power management related configuration for screen.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerState:
+        properties:
+            cpu:
+                $ref: '#/definitions/SystemPowerStateCPU'
+            screen:
+                $ref: '#/definitions/SystemPowerStateScreen'
+        title: SystemPowerState represents state for the system's power management configuration.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerStateCPU:
+        properties:
+            energy_performance_available_preferences:
+                items:
+                    type: string
+                type: array
+                x-go-name: EnergyPerformanceAvailablePreferences
+            energy_performance_preference:
+                type: string
+                x-go-name: EnergyPerformancePreference
+            scaling_available_governors:
+                items:
+                    type: string
+                type: array
+                x-go-name: ScalingAvailableGovernors
+            scaling_driver:
+                type: string
+                x-go-name: ScalingDriver
+            scaling_governor:
+                type: string
+                x-go-name: ScalingGovernor
+        title: SystemPowerStateCPU represents state for the system's CPU related power management configuration.
+        type: object
+        x-go-package: github.com/lxc/incus-os/incus-osd/api
+    SystemPowerStateScreen:
+        properties:
+            blank_timeout:
+                format: int64
+                type: integer
+                x-go-name: BlankTimeout
+        title: SystemPowerStateScreen represents state for the system's screen related power management configuration.
         type: object
         x-go-package: github.com/lxc/incus-os/incus-osd/api
     SystemProvider:
@@ -10522,6 +10925,11 @@ paths:
                   in: query
                   name: all-projects
                   type: boolean
+                - description: Cluster member
+                  in: query
+                  name: target
+                  type: string
+                  x-example: default
             produces:
                 - application/json
             responses:
@@ -15675,7 +16083,7 @@ paths:
                     $ref: '#/responses/Conflict'
                 "500":
                     $ref: '#/responses/InternalServerError'
-            summary: Get the network allocations in use (`network`, `network-forward` and `load-balancer` and `instance`)
+            summary: Get the network allocations in use (`network`, `instance`, `uplink`, `network-forward` and `network-load-balancer`)
             tags:
                 - network-allocations
     /1.0/network-integrations:
@@ -21075,7 +21483,7 @@ paths:
                 - application/json
             description: |-
                 Creates a new storage volume.
-                Will return an empty sync response on simple volume creation but an operation on copy or migration.
+                Will return an empty sync response on simple volume creation but an operation on copy, migration or backup import.
             operationId: storage_pool_volumes_post
             parameters:
                 - description: Storage pool name
@@ -21191,7 +21599,7 @@ paths:
                 - application/json
             description: |-
                 Creates a new storage volume (type specific endpoint).
-                Will return an empty sync response on simple volume creation but an operation on copy or migration.
+                Will return an empty sync response on simple volume creation but an operation on copy, migration or backup import.
             operationId: storage_pool_volumes_type_post
             parameters:
                 - description: Storage pool name

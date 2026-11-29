@@ -299,7 +299,12 @@ func createFromMigration(ctx context.Context, s *state.State, r *http.Request, p
 
 	// Early check for refresh and cluster same name move to check instance exists.
 	if req.Source.Refresh || (clusterMoveSourceName != "" && clusterMoveSourceName == req.Name) {
-		inst, err = instance.LoadByProjectAndName(s, projectName, req.Name)
+		if clusterMoveSourceName != "" {
+			inst, err = instance.LoadByProjectAndName(s, projectName, req.Name)
+		} else {
+			inst, err = loadRefreshTarget(s, projectName, req.Name)
+		}
+
 		if err != nil {
 			if !response.IsNotFoundError(err) {
 				return response.SmartError(err)
@@ -694,8 +699,14 @@ func createFromCopy(ctx context.Context, s *state.State, r *http.Request, projec
 
 	// When refreshing, the target keeps its own dependent volumes unless the request overrides them.
 	if req.Source.Refresh {
-		target, err := instance.LoadByProjectAndName(s, targetProject, req.Name)
-		if err == nil {
+		target, err := loadRefreshTarget(s, targetProject, req.Name)
+		if err != nil && !response.IsNotFoundError(err) {
+			return response.SmartError(err)
+		}
+
+		if err != nil {
+			req.Source.Refresh = false
+		} else {
 			sourceDevices := source.LocalDevices()
 			targetDevices := target.LocalDevices()
 
@@ -899,6 +910,16 @@ func createFromBackup(s *state.State, r *http.Request, projectName string, data 
 		return response.Forbidden(errors.New("Cluster member is evacuated"))
 	}
 
+	// The instance is restored on this member, so the project must be allowed to use it.
+	if s.ServerClustered {
+		err := s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			return project.CheckMemberAllowed(ctx, tx, projectName, s.ServerName)
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
 	reverter := revert.New()
 	defer reverter.Fail()
 
@@ -955,8 +976,8 @@ func createFromBackup(s *state.State, r *http.Request, projectName string, data 
 
 		defer logger.WarnOnError(func() error { return os.Remove(tarFile.Name()) }, "Failed to remove tarball file")
 
-		// Decompress to tarFile temporary file.
-		err = archive.ExtractWithFds(decomArgs[0], decomArgs[1:], nil, nil, tarFile)
+		// Decompress to tarFile temporary file, within the project's disk budget.
+		err = backupDecompress(decomArgs, tarFile, budget)
 		if err != nil {
 			return response.InternalError(err)
 		}
@@ -975,7 +996,7 @@ func createFromBackup(s *state.State, r *http.Request, projectName string, data 
 		return response.InternalError(err)
 	}
 
-	bInfo, err := backup.GetInfo(backupFile, s.OS, backupFile.Name())
+	bInfo, err := backup.GetInfo(backupFile, s.OS, backupFile.Name(), budget)
 	if err != nil {
 		return response.BadRequest(err)
 	}
@@ -1003,6 +1024,19 @@ func createFromBackup(s *state.State, r *http.Request, projectName string, data 
 
 	bInfo.Project = projectName
 
+	// Dependent volumes are created in the effective storage project, check that's allowed.
+	if len(bInfo.Config.DependentVolumes) > 0 {
+		storageProjectName, err := project.StorageVolumeProject(s.DB.Cluster, projectName, db.StoragePoolVolumeTypeCustom)
+		if err != nil {
+			return response.SmartError(err)
+		}
+
+		err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectProject(storageProjectName), auth.EntitlementCanCreateStorageVolumes)
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
 	// Override pool.
 	if pool != "" {
 		bInfo.Pool = pool
@@ -1023,6 +1057,26 @@ func createFromBackup(s *state.State, r *http.Request, projectName string, data 
 		err = instance.ValidName(bInfo.Name+internalInstance.SnapshotDelimiter+snapName, true)
 		if err != nil {
 			return response.BadRequest(err)
+		}
+	}
+
+	// Snapshots may not be allowed in the project.
+	if len(bInfo.Snapshots) > 0 {
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			dbProject, err := dbCluster.GetProject(ctx, tx.Tx(), projectName)
+			if err != nil {
+				return err
+			}
+
+			p, err := dbProject.ToAPI(ctx, tx.Tx())
+			if err != nil {
+				return err
+			}
+
+			return project.AllowSnapshotCreation(p)
+		})
+		if err != nil {
+			return response.SmartError(err)
 		}
 	}
 
@@ -1303,9 +1357,9 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		return createFromBackup(s, r, targetProjectName, r.Body, r.Header.Get("X-Incus-pool"), r.Header.Get("X-Incus-name"), r.Header.Get("X-Incus-config"), r.Header.Get("X-Incus-devices"))
 	}
 
-	// Parse the request
+	// Parse the request, applying the usual size limit to the JSON body.
 	req := api.InstancesPost{}
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1024*1024)).Decode(&req)
 	if err != nil {
 		return response.BadRequest(err)
 	}
@@ -1342,15 +1396,19 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 
 	// Special handling for instance refresh.
 	// For all other situations, we're headed towards the scheduler, but for this case, we can short circuit it.
-	if s.ServerClustered && !clusterNotification && req.Source.Type == "migration" && req.Source.Refresh {
-		// The regular path checks this through AllowInstanceCreation, which isn't run here.
-		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
-			return project.AllowInstanceMigrationSource(tx, targetProjectName, req)
-		})
-		if err != nil {
-			return response.SmartError(err)
+	localRefresh := false
+	if s.ServerClustered && !clusterNotification && (req.Source.Type == "migration" || req.Source.Type == "copy") && req.Source.Refresh {
+		if req.Source.Type == "migration" {
+			// The regular path checks this through AllowInstanceCreation, which isn't run here.
+			err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+				return project.AllowInstanceMigrationSource(tx, targetProjectName, req)
+			})
+			if err != nil {
+				return response.SmartError(err)
+			}
 		}
 
+		// A refresh has to run on the member holding the instance, or the data lands in the wrong pool.
 		client, err := cluster.ConnectIfInstanceIsRemote(s, targetProjectName, req.Name, r)
 		if err != nil && !response.IsNotFoundError(err) {
 			return response.SmartError(err)
@@ -1367,10 +1425,13 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 			return operations.ForwardedOperationResponse(&opAPI)
 		}
 
-		if err == nil {
+		if err == nil && req.Source.Type == "migration" {
 			// The instance is valid and the request wasn't forwarded, so the instance is local.
 			return createFromMigration(r.Context(), s, r, targetProjectName, nil, &req)
 		}
+
+		// A copy goes through the regular path but must stay on this member.
+		localRefresh = err == nil
 	}
 
 	var targetProject *api.Project
@@ -1387,6 +1448,11 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		return response.BadRequest(errors.New("Target only allowed when clustered"))
 	}
 
+	// A refresh can only run where the instance is.
+	if localRefresh {
+		target = ""
+	}
+
 	// For a copy, check that the caller is allowed to view the source instance before any of its details are loaded.
 	if req.Source.Type == "copy" && req.Source.Source != "" {
 		sourceProject := req.Source.Project
@@ -1401,6 +1467,34 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		}
 	}
 
+	// A refresh overwrites an existing instance, which requires edit access to it.
+	if req.Source.Refresh && req.Name != "" {
+		var exists bool
+
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			id, err := tx.GetInstanceID(ctx, targetProjectName, req.Name)
+			if err != nil && !response.IsNotFoundError(err) {
+				return err
+			}
+
+			exists = err == nil && id > 0
+
+			return nil
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+
+		if exists {
+			err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectInstance(targetProjectName, req.Name), auth.EntitlementCanEdit)
+			if err != nil {
+				return response.SmartError(err)
+			}
+		}
+	}
+
+	var allMembers []db.NodeInfo
+
 	err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
 		dbProject, err := dbCluster.GetProject(ctx, tx.Tx(), targetProjectName)
 		if err != nil {
@@ -1411,8 +1505,6 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		if err != nil {
 			return err
 		}
-
-		var allMembers []db.NodeInfo
 
 		if s.ServerClustered && !clusterNotification {
 			allMembers, err = tx.GetNodes(ctx)
@@ -1584,40 +1676,6 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 			}
 		}
 
-		if s.ServerClustered && !clusterNotification && targetMemberInfo == nil {
-			architectures, err := instance.SuitableArchitectures(ctx, s, tx, targetProjectName, sourceInst, sourceImageRef, req)
-			if err != nil {
-				return err
-			}
-
-			// Use the default architecture from project or global config when the source
-			// doesn't dictate one or offers several (multi-architecture image aliases).
-			defaultArch := targetProject.Config["images.default_architecture"]
-			if defaultArch == "" {
-				defaultArch = s.GlobalConfig.ImagesDefaultArchitecture()
-			}
-
-			if defaultArch != "" {
-				defaultArchID, err := osarch.ArchitectureID(defaultArch)
-				if err != nil {
-					return err
-				}
-
-				if len(architectures) < 1 || slices.Contains(architectures, defaultArchID) {
-					architectures = []int{defaultArchID}
-				}
-			} else if len(architectures) < 1 {
-				architectures = nil // Don't exclude candidate members based on architecture.
-			}
-
-			clusterGroupsAllowed := project.GetRestrictedClusterGroups(targetProject)
-
-			candidateMembers, err = tx.GetCandidateMembers(ctx, allMembers, architectures, targetGroupName, clusterGroupsAllowed, s.GlobalConfig.OfflineThreshold())
-			if err != nil {
-				return err
-			}
-		}
-
 		if !clusterNotification {
 			// Check that the project's limits are not violated. Note this check is performed after
 			// automatically generated config values (such as ones from an InstanceType) have been set.
@@ -1633,12 +1691,64 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		return response.SmartError(err)
 	}
 
+	// Contact the image server outside of the transaction, after the project checks.
+	if s.ServerClustered && !clusterNotification && targetMemberInfo == nil {
+		architectures, err := instance.SuitableArchitectures(r.Context(), s, targetProjectName, sourceInst, sourceImageRef, req)
+		if err != nil {
+			return response.SmartError(err)
+		}
+
+		// Use the default architecture from project or global config when the source
+		// doesn't dictate one or offers several (multi-architecture image aliases).
+		defaultArch := targetProject.Config["images.default_architecture"]
+		if defaultArch == "" {
+			defaultArch = s.GlobalConfig.ImagesDefaultArchitecture()
+		}
+
+		if defaultArch != "" {
+			defaultArchID, err := osarch.ArchitectureID(defaultArch)
+			if err != nil {
+				return response.SmartError(err)
+			}
+
+			if len(architectures) < 1 || slices.Contains(architectures, defaultArchID) {
+				architectures = []int{defaultArchID}
+			}
+		} else if len(architectures) < 1 {
+			architectures = nil // Don't exclude candidate members based on architecture.
+		}
+
+		clusterGroupsAllowed := project.GetRestrictedClusterGroups(targetProject)
+
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			candidateMembers, err = tx.GetCandidateMembers(ctx, allMembers, architectures, targetGroupName, clusterGroupsAllowed, s.GlobalConfig.OfflineThreshold())
+
+			return err
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
+	// A local image may only be used by a caller allowed to view it.
+	if sourceImage != nil && req.Source.Server == "" {
+		err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectImage(targetProjectName, sourceImage.Fingerprint), auth.EntitlementCanView)
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
+	err = checkAttachedAccess(s, r, targetProjectName, nil, nil, req.Devices, nil)
+	if err != nil {
+		return response.SmartError(err)
+	}
+
 	err = instance.ValidName(req.Name, false)
 	if err != nil {
 		return response.BadRequest(err)
 	}
 
-	if s.ServerClustered && !clusterNotification && !clusterInternal {
+	if s.ServerClustered && !clusterNotification && !clusterInternal && !localRefresh {
 		// If a target was specified, limit the list of candidates to that target.
 		if targetMemberInfo != nil {
 			candidateMembers = []db.NodeInfo{*targetMemberInfo}
@@ -1674,7 +1784,7 @@ func instancesPost(d *Daemon, r *http.Request) response.Response {
 		}
 
 		if targetMemberInfo == nil {
-			return response.InternalError(errors.New("Couldn't find a cluster member for the instance"))
+			return response.SmartError(project.NoCandidateMemberError(targetProject))
 		}
 	}
 
@@ -1878,6 +1988,37 @@ func clusterCopyContainerInternal(ctx context.Context, s *state.State, r *http.R
 
 	// Run the migration
 	return createFromMigration(ctx, s, nil, projectName, profiles, req)
+}
+
+// loadRefreshTarget loads the instance a refresh is for, removing a record left behind by an interrupted copy.
+// Volume records are member specific, so only the member holding the instance can tell.
+func loadRefreshTarget(s *state.State, projectName string, name string) (instance.Instance, error) {
+	inst, err := instance.LoadByProjectAndName(s, projectName, name)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.ServerClustered && inst.Location() != s.ServerName {
+		return inst, nil
+	}
+
+	_, err = inst.StoragePool()
+	if err == nil {
+		return inst, nil
+	}
+
+	if !response.IsNotFoundError(err) {
+		return nil, err
+	}
+
+	logger.Warn("Removing instance record left without a storage volume", logger.Ctx{"project": projectName, "instance": name})
+
+	err = inst.Delete(true, false)
+	if err != nil {
+		return nil, fmt.Errorf("Failed removing instance record left without a storage volume: %w", err)
+	}
+
+	return nil, api.StatusErrorf(http.StatusNotFound, "Instance not found")
 }
 
 func instanceCreateFinish(s *state.State, req *api.InstancesPost, args db.InstanceArgs, op *operations.Operation) error {

@@ -195,12 +195,15 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 
 		// Check that the new isn't already in use.
 		var id int
-		_ = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
 			// Check that the name isn't already in use.
 			id, _ = tx.GetInstanceID(ctx, instProject, req.Name)
 
 			return nil
 		})
+		if err != nil {
+			return response.SmartError(err)
+		}
 
 		if id > 0 {
 			return response.Conflict(fmt.Errorf("Name %q already in use", req.Name))
@@ -317,6 +320,7 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 	// If clustered, consider a new location for the instance.
 	var targetMemberInfo *db.NodeInfo
 	var targetCandidates []db.NodeInfo
+	var targetProject *api.Project
 	if s.ServerClustered && (target != "" || req.Project != "") {
 		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
 			var targetGroupName string
@@ -327,7 +331,7 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 				return err
 			}
 
-			targetProject, err := p.ToAPI(ctx, tx.Tx())
+			targetProject, err = p.ToAPI(ctx, tx.Tx())
 			if err != nil {
 				return err
 			}
@@ -481,7 +485,7 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 			}
 
 			if len(filteredCandidateMembers) == 0 {
-				return response.InternalError(errors.New("Couldn't find a cluster member for the instance"))
+				return response.SmartError(project.NoCandidateMemberError(targetProject))
 			}
 
 			targetMemberInfo = &filteredCandidateMembers[0]
@@ -555,10 +559,21 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 	}
 
 	// Cross-server instance migration.
+	if req.Target != nil {
+		err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+			return project.AllowMigrationTarget(tx, projectName)
+		})
+		if err != nil {
+			return response.SmartError(err)
+		}
+	}
+
 	ws, err := newMigrationSource(inst, req.Live, req.InstanceOnly, req.AllowInconsistent, "", "", req.Devices, nil, req.Target)
 	if err != nil {
 		return response.InternalError(err)
 	}
+
+	ws.keepPaused = req.KeepPaused
 
 	resources := map[string][]api.URL{}
 	resources["instances"] = []api.URL{*api.NewURL().Path(version.APIVersion, "instances", name)}
@@ -589,6 +604,9 @@ func instancePost(d *Daemon, r *http.Request) response.Response {
 
 	return operations.OperationResponse(op)
 }
+
+// errInstanceStorageInUse is returned when the storage of an instance may still be in use by another cluster member.
+var errInstanceStorageInUse = errors.New("Instance storage may still be in use by another cluster member")
 
 // Perform the server-side migration.
 func migrateInstance(ctx context.Context, s *state.State, inst instance.Instance, req api.InstancePost, sourceMemberInfo *db.NodeInfo, targetMemberInfo *db.NodeInfo, targetGroupName string, op *operations.Operation, progressHandler func(newOp api.Operation)) error {
@@ -633,6 +651,16 @@ func migrateInstance(ctx context.Context, s *state.State, inst instance.Instance
 
 	// Handle migration of an instance away from an offline server (on shared storage).
 	if targetMemberInfo != nil && sourceMemberInfo != nil && sourceMemberInfo.IsOffline(s.GlobalConfig.OfflineThreshold()) && sourcePool.Driver().Info().Remote {
+		// The offline member may still be running the instance.
+		locked, err := sourcePool.IsInstanceLocked(inst, nil)
+		if err != nil {
+			return err
+		}
+
+		if locked {
+			return errInstanceStorageInUse
+		}
+
 		// Update the database records.
 		err = s.DB.Cluster.Transaction(context.TODO(), func(ctx context.Context, tx *db.ClusterTx) error {
 			err := tx.UpdateInstanceNode(ctx, inst.Project().Name, inst.Name(), inst.Name(), targetMemberInfo.Name, sourcePool.ID(), volDBType)
@@ -702,15 +730,6 @@ func migrateInstance(ctx context.Context, s *state.State, inst instance.Instance
 		targetInstInfo.Profiles = req.Profiles
 	}
 
-	// Enforce project restrictions against the overridden config, as the migration
-	// request can otherwise set restricted keys (e.g. security.privileged, raw.lxc).
-	err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
-		return project.AllowInstanceUpdate(tx, inst.Project().Name, inst.Name(), targetInstInfo.Writable(), inst.LocalConfig())
-	})
-	if err != nil {
-		return err
-	}
-
 	// Handle storage pool override.
 	if req.Pool != "" {
 		err := s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
@@ -732,6 +751,15 @@ func migrateInstance(ctx context.Context, s *state.State, inst instance.Instance
 
 		// Add the device to local config.
 		targetInstInfo.Devices[rootDevKey] = rootDev
+	}
+
+	// Enforce project restrictions against the overridden config, including the
+	// pool override, as the target member doesn't check cluster notifications.
+	err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
+		return project.AllowInstanceUpdate(tx, inst.Project().Name, inst.Name(), targetInstInfo.Writable(), inst.LocalConfig())
+	})
+	if err != nil {
+		return err
 	}
 
 	// Handle local changes (name, project, storage).
@@ -1120,9 +1148,11 @@ func migrateInstance(ctx context.Context, s *state.State, inst instance.Instance
 			return err
 		}
 
-		// Wait for the migration to complete.
+		// Wait for the migration to complete, letting the destination clean up after a source failure.
 		err = sourceOp.Wait(context.Background())
 		if err != nil {
+			_ = destOp.Wait()
+
 			return fmt.Errorf("Instance move to destination failed on source: %w", err)
 		}
 

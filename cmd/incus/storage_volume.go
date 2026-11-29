@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -37,10 +36,9 @@ import (
 	"github.com/lxc/incus/v7/shared/util"
 )
 
-type volumeColumn struct {
-	Name       string
-	Data       func(api.StorageVolume, api.StorageVolumeState) string
-	NeedsState bool
+type storageVolumeRowData struct {
+	volume api.StorageVolume
+	state  api.StorageVolumeState
 }
 
 type cmdStorageVolume struct {
@@ -118,12 +116,16 @@ Unless specified through a prefix, all volume operations affect "custom" (user c
 	storageVolumeImportCmd := cmdStorageVolumeImport{global: c.global, storage: c.storage, storageVolume: c}
 	cmd.AddCommand(storageVolumeImportCmd.command())
 
+	// Import URL
+	storageVolumeImportURLCmd := cmdStorageVolumeImportURL{global: c.global, storage: c.storage, storageVolume: c}
+	cmd.AddCommand(storageVolumeImportURLCmd.command())
+
 	// Info
 	storageVolumeInfoCmd := cmdStorageVolumeInfo{global: c.global, storage: c.storage, storageVolume: c}
 	cmd.AddCommand(storageVolumeInfoCmd.command())
 
 	// List
-	storageVolumeListCmd := cmdStorageVolumeList{global: c.global, storage: c.storage, storageVolume: c}
+	storageVolumeListCmd := cmdStorageVolumeList{global: c.global, storage: c.storage, storageVolume: c, lister: &listable[storageVolumeRowData]{global: c.global}}
 	cmd.AddCommand(storageVolumeListCmd.command())
 
 	// NBD
@@ -393,7 +395,7 @@ func (c *cmdStorageVolumeCopy) command() *cobra.Command {
 	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(`Copy custom storage volumes`))
 
 	cli.AddStringFlag(cmd.Flags(), &c.flagMode, "mode", "pull", "", i18n.G("Transfer mode. One of pull, push or relay"))
-	cli.AddStringFlag(cmd.Flags(), &c.storage.flagTarget, "target", "", "", i18n.G("Cluster member name"))
+	cli.AddStringFlag(cmd.Flags(), &c.storage.flagTarget, "target", "", "", i18n.G("Source cluster member name"))
 	cli.AddStringFlag(cmd.Flags(), &c.storageVolume.flagDestinationTarget, "destination-target", "", "", i18n.G("Destination cluster member name"))
 	cli.AddBoolFlag(cmd.Flags(), &c.flagVolumeOnly, "volume-only", i18n.G("Copy the volume without its snapshots"))
 	cli.AddStringFlag(cmd.Flags(), &c.flagTargetProject, "target-project", "", "", i18n.G("Copy to a project different from the source"))
@@ -1264,6 +1266,85 @@ func (c *cmdStorageVolumeGet) run(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// Import URL.
+type cmdStorageVolumeImportURL struct {
+	global        *cmdGlobal
+	storage       *cmdStorage
+	storageVolume *cmdStorageVolume
+}
+
+var cmdStorageVolumeImportURLUsage = u.Usage{u.Pool.Remote(), u.URL, u.NewName(u.Volume).Optional()}
+
+func (c *cmdStorageVolumeImportURL) command() *cobra.Command {
+	cmd := &cobra.Command{}
+	cmd.Use = cli.U("import-url", cmdStorageVolumeImportURLUsage...)
+	cmd.Short = i18n.G("Import custom storage volumes from a URL")
+	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(`Import custom storage volumes from a URL.
+
+The server downloads the backup directly, no data goes through the client.`))
+	cmd.Example = cli.FormatSection("", i18n.G(`incus storage volume import-url default https://example.com/backup0.tar.gz myvol
+    Create a new custom volume by having the server download backup0.tar.gz`))
+	cli.AddStringFlag(cmd.Flags(), &c.storage.flagTarget, "target", "", "", i18n.G("Cluster member name"))
+	cmd.RunE = c.run
+
+	cmd.ValidArgsFunction = func(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		if len(args) == 0 {
+			return c.global.cmpStoragePools(toComplete)
+		}
+
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	return cmd
+}
+
+func (c *cmdStorageVolumeImportURL) run(cmd *cobra.Command, args []string) error {
+	parsed, err := c.global.Parse(cmdStorageVolumeImportURLUsage, cmd, args)
+	if err != nil {
+		return err
+	}
+
+	d := parsed[0].RemoteServer
+	poolName := parsed[0].RemoteObject.String
+	sourceURL := parsed[1].String
+	volName := parsed[2].String
+
+	// Use the provided target.
+	if c.storage.flagTarget != "" {
+		d = d.UseTarget(c.storage.flagTarget)
+	}
+
+	progress := cli.ProgressRenderer{
+		Format: i18n.G("Importing custom volume: %s"),
+		Quiet:  c.global.flagQuiet,
+	}
+
+	createArgs := incus.StorageVolumeBackupArgs{
+		Name:   volName,
+		Source: &api.BackupSource{Type: "url", URL: sourceURL},
+	}
+
+	op, err := d.CreateStoragePoolVolumeFromBackup(poolName, createArgs)
+	if err != nil {
+		return err
+	}
+
+	_, err = op.AddHandler(progress.UpdateOp)
+	if err != nil {
+		progress.Done("")
+		return err
+	}
+
+	err = cli.CancelableWait(op, &progress)
+	if err != nil {
+		progress.Done("")
+		return err
+	}
+
+	progress.Done("")
+	return nil
+}
+
 // Info.
 type cmdStorageVolumeInfo struct {
 	global        *cmdGlobal
@@ -1480,12 +1561,9 @@ type cmdStorageVolumeList struct {
 	global        *cmdGlobal
 	storage       *cmdStorage
 	storageVolume *cmdStorageVolume
+	lister        *listable[storageVolumeRowData]
 
-	flagFormat      string
-	flagColumns     string
 	flagAllProjects bool
-
-	defaultColumns string
 }
 
 var cmdStorageVolumeListUsage = u.Usage{u.Pool.Remote(), u.Filter.List(0)}
@@ -1496,11 +1574,8 @@ func (c *cmdStorageVolumeList) command() *cobra.Command {
 	cmd.Aliases = []string{"ls"}
 	cmd.Short = i18n.G("List storage volumes")
 
-	c.defaultColumns = "etndcuL"
-	cli.AddStringFlag(cmd.Flags(), &c.flagColumns, "columns|c", c.defaultColumns, "", i18n.G("Columns"))
 	cli.AddBoolFlag(cmd.Flags(), &c.flagAllProjects, "all-projects", i18n.G("All projects"))
-	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(
-		`List storage volumes
+	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(`List storage volumes
 
 A single keyword like "vol" which will list any storage volume with a name starting by "vol".
 A regular expression on the storage volume name. (e.g. .*vol.*01$).
@@ -1508,28 +1583,18 @@ A key/value pair where the key is a storage volume field name. Multiple values m
 
 Examples:
   - "type=custom" will list all custom storage volumes
-  - "type=custom content_type=block" will list all custom block storage volumes
+  - "type=custom content_type=block" will list all custom block storage volumes`))
 
-== Columns ==
-The -c option takes a (optionally comma-separated) list of arguments
-that control which image attributes to output when displaying in table
-or csv format.
-
-Column shorthand chars:
-    c - Content type (filesystem or block)
-    d - Description
-    e - Project name
-    L - Location of the instance (e.g. its cluster member)
-    n - Name
-    t - Type of volume (custom, image, container or virtual-machine)
-    u - Number of references (used by)
-    U - Current disk usage`,
-	))
-	cli.AddStringFlag(cmd.Flags(), &c.flagFormat, "format|f", c.global.defaultListFormat(), "", i18n.G(`Format (csv|json|table|yaml|compact|markdown), use suffix ",noheader" to disable headers and ",header" to enable it if missing, e.g. csv,header`))
-
-	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		return cli.ValidateFlagFormatForListOutput(cmd.Flag("format").Value.String())
-	}
+	c.lister.init(cmd, "tndcu", map[rune]listColumn[storageVolumeRowData]{
+		't': {i18n.G("TYPE"), i18n.G("Type"), c.typeColumnData},
+		'n': {i18n.G("NAME"), i18n.G("Name"), c.nameColumnData},
+		'd': {i18n.G("DESCRIPTION"), i18n.G("Description"), c.descriptionColumnData},
+		'c': {i18n.G("CONTENT-TYPE"), i18n.G("Content type (filesystem or block)"), c.contentTypeColumnData},
+		'u': {i18n.G("USED BY"), i18n.G("Number of references"), c.usedByColumnData},
+		'U': {i18n.G("USAGE"), i18n.G("Current disk usage"), c.usageColumnData},
+		'L': {i18n.G("LOCATION"), i18n.G("Location (cluster member)"), c.locationColumnData},
+		'e': {i18n.G("PROJECT"), i18n.G("Project"), c.projectColumnData},
+	}, projectToggle, locationToggle)
 
 	cmd.RunE = c.run
 
@@ -1552,6 +1617,20 @@ func (c *cmdStorageVolumeList) run(cmd *cobra.Command, args []string) error {
 
 	d := parsed[0].RemoteServer
 	poolName := parsed[0].RemoteObject.String
+
+	if c.global.flagProject != "" && c.flagAllProjects {
+		return errors.New(i18n.G("Can't specify --project with --all-projects"))
+	}
+
+	err = c.lister.toggle(projectToggle, c.flagAllProjects)
+	if err != nil {
+		return err
+	}
+
+	err = c.lister.toggle(locationToggle, d.IsClustered())
+	if err != nil {
+		return err
+	}
 
 	// Process the filters
 	filters := []string{}
@@ -1582,138 +1661,66 @@ func (c *cmdStorageVolumeList) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// Process the columns
-	columns, err := c.parseColumns(d.IsClustered())
-	if err != nil {
-		return err
-	}
-
-	// Render the table
-	data := [][]string{}
-	for _, vol := range volumes {
-		row := []string{}
-		for _, column := range columns {
-			if column.NeedsState && !instance.IsSnapshot(vol.Name) && vol.Type != "image" {
-				state, err := d.UseProject(vol.Project).GetStoragePoolVolumeState(poolName, vol.Type, vol.Name)
-				if err != nil {
-					return err
-				}
-
-				row = append(row, column.Data(vol, *state))
-			} else {
-				row = append(row, column.Data(vol, api.StorageVolumeState{}))
-			}
-		}
-		data = append(data, row)
-	}
-
-	if len(columns) >= 2 {
-		sort.Sort(cli.ByNameAndType(data))
-	}
-
-	rawData := make([]*api.StorageVolume, len(volumes))
-	for i := range volumes {
-		rawData[i] = &volumes[i]
-	}
-
-	headers := []string{}
-	for _, column := range columns {
-		headers = append(headers, column.Name)
-	}
-
-	return cli.RenderTable(os.Stdout, c.flagFormat, headers, data, rawData)
-}
-
-func (c *cmdStorageVolumeList) parseColumns(clustered bool) ([]volumeColumn, error) {
-	columnsShorthandMap := map[rune]volumeColumn{
-		't': {Name: i18n.G("TYPE"), Data: c.typeColumnData},
-		'n': {Name: i18n.G("NAME"), Data: c.nameColumnData},
-		'd': {Name: i18n.G("DESCRIPTION"), Data: c.descriptionColumnData},
-		'c': {Name: i18n.G("CONTENT-TYPE"), Data: c.contentTypeColumnData},
-		'u': {Name: i18n.G("USED BY"), Data: c.usedByColumnData},
-		'U': {Name: i18n.G("USAGE"), Data: c.usageColumnData, NeedsState: true},
-	}
-
-	if clustered {
-		columnsShorthandMap['L'] = volumeColumn{Name: i18n.G("LOCATION"), Data: c.locationColumnData}
-	} else {
-		if c.flagColumns != c.defaultColumns {
-			if strings.ContainsAny(c.flagColumns, "L") {
-				return nil, errors.New(i18n.G("Can't specify column L when not clustered"))
-			}
-		}
-		c.flagColumns = strings.ReplaceAll(c.flagColumns, "L", "")
-	}
-
-	if c.flagAllProjects {
-		columnsShorthandMap['e'] = volumeColumn{Name: i18n.G("PROJECT"), Data: c.projectColumnData}
-	} else {
-		c.flagColumns = strings.ReplaceAll(c.flagColumns, "e", "")
-	}
-
-	columnList := strings.Split(c.flagColumns, ",")
-
-	columns := []volumeColumn{}
-	for _, columnEntry := range columnList {
-		if columnEntry == "" {
-			return nil, fmt.Errorf(i18n.G("Empty column entry (redundant, leading or trailing command) in '%s'"), c.flagColumns)
-		}
-
-		for _, columnRune := range columnEntry {
-			column, ok := columnsShorthandMap[columnRune]
-			if !ok {
-				return nil, fmt.Errorf(i18n.G("Unknown column shorthand char '%c' in '%s'"), columnRune, columnEntry)
+	needState := c.lister.hasColumn('U')
+	rows := make([]storageVolumeRowData, len(volumes))
+	for i, vol := range volumes {
+		if needState && !instance.IsSnapshot(vol.Name) && vol.Type != "image" {
+			state, err := d.UseProject(vol.Project).GetStoragePoolVolumeState(poolName, vol.Type, vol.Name)
+			if err != nil {
+				return err
 			}
 
-			columns = append(columns, column)
+			rows[i] = storageVolumeRowData{volume: vol, state: *state}
+		} else {
+			rows[i] = storageVolumeRowData{volume: vol}
 		}
 	}
 
-	return columns, nil
+	return c.lister.run(rows, volumes)
 }
 
-func (c *cmdStorageVolumeList) typeColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	if instance.IsSnapshot(vol.Name) {
-		return fmt.Sprintf("%s (snapshot)", vol.Type)
+func (c *cmdStorageVolumeList) typeColumnData(r storageVolumeRowData) string {
+	if instance.IsSnapshot(r.volume.Name) {
+		return fmt.Sprintf("%s (snapshot)", r.volume.Type)
 	}
 
-	return vol.Type
+	return r.volume.Type
 }
 
-func (c *cmdStorageVolumeList) nameColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	return vol.Name
+func (c *cmdStorageVolumeList) nameColumnData(r storageVolumeRowData) string {
+	return r.volume.Name
 }
 
-func (c *cmdStorageVolumeList) descriptionColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	return vol.Description
+func (c *cmdStorageVolumeList) descriptionColumnData(r storageVolumeRowData) string {
+	return r.volume.Description
 }
 
-func (c *cmdStorageVolumeList) contentTypeColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	if vol.ContentType == "" {
+func (c *cmdStorageVolumeList) contentTypeColumnData(r storageVolumeRowData) string {
+	if r.volume.ContentType == "" {
 		return "filesystem"
 	}
 
-	return vol.ContentType
+	return r.volume.ContentType
 }
 
-func (c *cmdStorageVolumeList) usedByColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	return strconv.Itoa(len(vol.UsedBy))
+func (c *cmdStorageVolumeList) usedByColumnData(r storageVolumeRowData) string {
+	return strconv.Itoa(len(r.volume.UsedBy))
 }
 
-func (c *cmdStorageVolumeList) locationColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	return vol.Location
+func (c *cmdStorageVolumeList) locationColumnData(r storageVolumeRowData) string {
+	return r.volume.Location
 }
 
-func (c *cmdStorageVolumeList) usageColumnData(_ api.StorageVolume, state api.StorageVolumeState) string {
-	if state.Usage != nil {
-		return units.GetByteSizeStringIEC(int64(state.Usage.Used), 2)
+func (c *cmdStorageVolumeList) usageColumnData(r storageVolumeRowData) string {
+	if r.state.Usage != nil {
+		return units.GetByteSizeStringIEC(int64(r.state.Usage.Used), 2)
 	}
 
 	return ""
 }
 
-func (c *cmdStorageVolumeList) projectColumnData(vol api.StorageVolume, _ api.StorageVolumeState) string {
-	return vol.Project
+func (c *cmdStorageVolumeList) projectColumnData(r storageVolumeRowData) string {
+	return r.volume.Project
 }
 
 // Move.
@@ -1737,7 +1744,7 @@ func (c *cmdStorageVolumeMove) command() *cobra.Command {
 	))
 
 	cli.AddStringFlag(cmd.Flags(), &c.storageVolumeCopy.flagMode, "mode", "pull", "", i18n.G("Transfer mode, one of pull (default), push or relay"))
-	cli.AddStringFlag(cmd.Flags(), &c.storage.flagTarget, "target", "", "", i18n.G("Cluster member name"))
+	cli.AddStringFlag(cmd.Flags(), &c.storage.flagTarget, "target", "", "", i18n.G("Source cluster member name"))
 	cli.AddStringFlag(cmd.Flags(), &c.storageVolume.flagDestinationTarget, "destination-target", "", "", i18n.G("Destination cluster member name"))
 	cli.AddStringFlag(cmd.Flags(), &c.storageVolumeCopy.flagTargetProject, "target-project", "", "", i18n.G("Move to a project different from the source"))
 	cmd.RunE = c.run
@@ -1958,9 +1965,6 @@ func (c *cmdStorageVolumeSet) command() *cobra.Command {
 	cmd.Short = i18n.G("Set storage volume configuration keys")
 	cmd.Long = cli.FormatSection(color.DescriptionPrefix, i18n.G(
 		`Set storage volume configuration keys
-
-For backward compatibility, a single configuration key may still be set with:
-    incus storage volume set [<remote>:]<pool> [<type>/]<volume> <key> <value>
 
 If the type is not specified, Incus assumes the type is "custom".
 Supported values for type are "custom", "container" and "virtual-machine".`,
@@ -2654,16 +2658,12 @@ func (c *cmdStorageVolumeNBD) Run(cmd *cobra.Command, args []string) error {
 	}
 
 	// Proxy to a local listener.
-	listenAddr := c.flagAddress
-
-	if listenAddr == "" {
-		listenAddr = "127.0.0.1:0" // Listen on a random local port if not specified.
-	}
-
-	listener, err := net.Listen("tcp", listenAddr)
+	listener, err := nbdListen(c.global.conf, c.flagAddress)
 	if err != nil {
 		return fmt.Errorf(i18n.G("Failed to listen for connection: %w"), err)
 	}
+
+	defer func() { _ = listener.Close() }()
 
 	fmt.Printf(i18n.G("NBD listening on %v")+"\n", listener.Addr())
 

@@ -44,7 +44,7 @@ CPUベースラインに追加するフラグとCPUベースラインから削�
 ```{config:option} attached devices-disk
 :default: "`true`"
 :required: "no"
-:shortdesc: "VMのみ: ディスクが取り付けられているか取り出されているか"
+:shortdesc: "VMのみ: ディスクが取り付けられているか取り出されているか（カスタムISOボリュームのみ）"
 :type: "bool"
 
 ```
@@ -76,9 +76,16 @@ CPUベースラインに追加するフラグとCPUベースラインから削�
 ```{config:option} dependent devices-disk
 :default: "`false`"
 :required: "no"
-:shortdesc: "ディスクがインスタンスに依存しているかを指定する"
+:shortdesc: "ディスクがインスタンスに従属しているかを指定する"
 :type: "bool"
+従属しているディスクはカスタムストレージボリュームをインスタンスに紐づけます。
+ボリュームはスナップショット、復元、コピー、移動、エクスポート、削除をインスタンスとともに実行されます。
 
+従属しているボリュームは別のインスタンスにアタッチしたり単独でスナップショットを作成したりはできません。
+`security.shared`や`snapshots.*`オプションは使用できず、すでにスナップショットを持っているボリュームは従属ボリュームにできません。
+
+インスタンスが別のクラスタメンバーに移動する際、共有ストレージ上の従属ボリュームは転送されるのではなく管理を引き継ぎます。
+従属ファイルシステムボリュームではライブマイグレーションはサポートされません。
 ```
 
 ```{config:option} initial.* devices-disk
@@ -119,7 +126,7 @@ rootディスクデバイスでは、インスタンスのrootボリュームを
 :required: "no"
 :shortdesc: "VMのみ: デバイスのキャッシュモードを上書きする"
 :type: "string"
-これはディスクデバイスをどのバスにアタッチするかを制御します。
+これはディスクデバイスに使うキャッシュモードを制御します。
 
 ブロックデバイス（ディスク）では、これは以下のいずれかです:
 - `none` （デフォルト）
@@ -199,7 +206,7 @@ rootディスクデバイスでは、インスタンスのrootボリュームを
 ```
 
 ```{config:option} path devices-disk
-:required: "yes"
+:required: "ファイルシステムディスクでは"
 :shortdesc: "ディスクをマウントするインスタンス内のパス（ファイルシステムディスクデバイスのみ）"
 :type: "string"
 これはインスタンス内部でディスクがマウントされるパスを制御します。
@@ -207,6 +214,8 @@ rootディスクデバイスでは、インスタンスのrootボリュームを
 コンテナでは、このオプションはファイルシステムディスクデバイスとそれらの中の複数のパスと単一ファイルのマウントのみをサポートします。
 
 VMでは、このオプションはファイルシステムディスクデバイスとそれらの中の複数のパスのマウントのみをサポートします。単一ファイルのマウントはサポートされません。
+
+ファイルシステムディスクではパスは必須です（`/`はルートディスクを意味します）。VMに接続されたブロックやISOディスクではパスは設定できません。
 ```
 
 ```{config:option} pool devices-disk
@@ -287,7 +296,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :default: "``"
 :required: "no"
 :shortdesc: "VMのみ: ディスクのWorld Wide Nameを設定する（`virtio-scsi`バスでのみサポート）"
-:type: "bool"
+:type: "string"
 
 ```
 
@@ -456,6 +465,13 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```
 
+```{config:option} rebar.<N>.size devices-gpu_physical
+:required: "no"
+:shortdesc: "VMにGPUを渡す前にリサイズ可能なBAR `N`に設定するサイズ、例：`8GiB`（VMのみ）"
+:type: "string"
+
+```
+
 ```{config:option} uid devices-gpu_physical
 :default: "0"
 :required: "no"
@@ -604,14 +620,6 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :default: "`virtio`"
 :managed: "no"
 :shortdesc: "デバイスのバスをオーバーライド（`virtio`か`usb`）（VMのみ）"
-:type: "string"
-
-```
-
-```{config:option} io.bus devices-nic_ovn
-:default: "`virtio`"
-:managed: "no"
-:shortdesc: "デバイスのバスをオーバーライド（`virtio`か`usb`、`acceleration`を`none`に設定する必要あり) （VMのみ）"
 :type: "string"
 
 ```
@@ -872,6 +880,14 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```
 
+```{config:option} vlan.ingress devices-nic_bridged
+:managed: "no"
+:shortdesc: "タグなしのトラフィックも受け取るイングレスVLAN ID（`vlan`と`security.mac_filtering`が必要）"
+:type: "integer"
+インスタンスが2番目のVLAN（`vlan`）で送信して戻りのトラフィックをイングレスVLANで受け取るプライベートVLANで使われる。
+ネイティブのLinuxブリッジのみでサポート。
+```
+
 ```{config:option} vlan.tagged devices-nic_bridged
 :managed: "no"
 :shortdesc: "タグありのトラフィックに参加するVLAN IDまたはVLANの範囲のカンマ区切りリスト"
@@ -992,18 +1008,18 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```
 
-```{config:option} gvrp devices-nic_macvlan
-:default: "false"
-:managed: "no"
-:shortdesc: "GARP VLAN Registration Protocolを使ってVLANを登録する"
-:type: "bool"
-
-```
-
 ```{config:option} connected devices-nic_macvlan
 :default: "`true`"
 :required: "no"
 :shortdesc: "NICがホストネットワークに接続されているかどうか（VMのみ）"
+:type: "bool"
+
+```
+
+```{config:option} gvrp devices-nic_macvlan
+:default: "false"
+:managed: "no"
+:shortdesc: "GARP VLAN Registration Protocolを使ってVLANを登録する"
 :type: "bool"
 
 ```
@@ -1115,6 +1131,14 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :default: "ランダムに割り当て"
 :managed: "no"
 :shortdesc: "新しいインターフェースのMACアドレス"
+:type: "string"
+
+```
+
+```{config:option} io.bus devices-nic_ovn
+:default: "`virtio`"
+:managed: "no"
+:shortdesc: "デバイスのバスをオーバーライド（`virtio`か`usb`、`acceleration`を`none`に設定する必要あり) （VMのみ）"
 :type: "string"
 
 ```
@@ -1581,6 +1605,14 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```
 
+```{config:option} vlan.ingress devices-nic_physical
+:managed: "no"
+:shortdesc: "タグなしのトラフィックも受け取るイングレスVLAN ID（`vlan`と`security.mac_filtering`が必要）"
+:type: "integer"
+インスタンスが2番目のVLAN（`vlan`）で送信して戻りのトラフィックをイングレスVLANで受け取るプライベートVLANで使われる。
+ネイティブのLinuxブリッジのみでサポート。
+```
+
 ```{config:option} vlan.tagged devices-nic_physical
 :condition: "コンテナー"
 :managed: "no"
@@ -1838,6 +1870,40 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```
 
+```{config:option} security.acls devices-nic_routed
+:shortdesc: "適用するネットワークACLのカンマ区切りリスト"
+:type: "string"
+
+```
+
+```{config:option} security.acls.default.egress.action devices-nic_routed
+:default: "reject"
+:shortdesc: "どのACLルールにもマッチしないエグレス・トラフィックに使うアクション"
+:type: "string"
+
+```
+
+```{config:option} security.acls.default.egress.logged devices-nic_routed
+:default: "false"
+:shortdesc: "どのACLルールにもマッチしないエグレス・トラフィックをログ出力するかどうか"
+:type: "bool"
+
+```
+
+```{config:option} security.acls.default.ingress.action devices-nic_routed
+:default: "reject"
+:shortdesc: "どのACLルールにもマッチしないイングレス・トラフィックに使うアクション（`reject`はイングレストラフィックをドロップ）"
+:type: "string"
+
+```
+
+```{config:option} security.acls.default.ingress.logged devices-nic_routed
+:default: "false"
+:shortdesc: "どのACLルールにもマッチしないイングレス・トラフィックをログ出力するかどうか"
+:type: "bool"
+
+```
+
 ```{config:option} vlan devices-nic_routed
 :shortdesc: "アタッチ先の VLAN ID"
 :type: "integer"
@@ -1978,6 +2044,13 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :required: "no"
 :shortdesc: "デバイスのオプションROMをVMに公開するかどうか"
 :type: "bool"
+
+```
+
+```{config:option} rebar.<N>.size devices-pci
+:required: "no"
+:shortdesc: "VMにGPUを渡す前にリサイズ可能なBAR `N`に設定するサイズ、例：`8GiB`（VMのみ）"
+:type: "string"
 
 ```
 
@@ -2303,6 +2376,15 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```
 
 <!-- config group image-requirements end -->
+<!-- config group image-volume start -->
+```{config:option} volume.size_hint image-volume
+:shortdesc: "キャッシュされたイメージボリュームのサイズ"
+:type: "string"
+キャッシュされたイメージボリュームのサイズ。ブロックベースのストレージプール上のコンテナイメージでは、このサイズはプールの`volume.size`（かデフォルトサイズ）より小さい場合に使われます。仮想マシンのイメージでは、そのサイズより大きい場合に使われます。ですので、ボリュームはアンパック後のリサイズは不要です。
+サイズが無効かイメージファイルより小さい場合は無視され、インスタンスのボリュームサイズには影響しません。
+```
+
+<!-- config group image-volume end -->
 <!-- config group instance-boot start -->
 ```{config:option} boot.autorestart instance-boot
 :liveupdate: "no"
@@ -2323,7 +2405,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :liveupdate: "no"
 :shortdesc: "インスタンスの起動からの遅延"
 :type: "integer"
-インスタンスが起動してから次のインスタンスを起動するまでの待ち時間の秒数。
+インスタンスが起動してからそのプロジェクトの次のインスタンスを起動するまでの待ち時間の秒数。
 ```
 
 ```{config:option} boot.autostart.priority instance-boot
@@ -2332,6 +2414,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :type: "integer"
 一番大きな値のインスタンスが最初に起動されます。
 優先度が設定されていないインスタンスは優先度が設定されているインスタンスよりも先に（いくつかの並列度で）起動されます。
+この順序はプロジェクト内にのみ適用され、プロジェクトは並列に開始されます。
 ```
 
 ```{config:option} boot.host_shutdown_action instance-boot
@@ -2352,12 +2435,23 @@ VMでは、このオプションはファイルシステムディスクデバイ
 インスタンスを強制停止する前に停止するのを待つ秒数。
 ```
 
+```{config:option} boot.kernel.cmdline instance-boot
+:condition: "virtual machine"
+:liveupdate: "no"
+:shortdesc: "カーネルに渡すコマンドライン引数"
+:type: "string"
+これは設定ボリュームから直接ブートするカーネルに渡すコマンドラインを上書きします。
+```
+
 ```{config:option} boot.pxe instance-boot
+:condition: "virtual machine"
 :defaultdesc: "no"
-:liveupdate: "yes"
+:liveupdate: "no"
 :shortdesc: "PXEブートを有効にするかどうか"
 :type: "bool"
+仮想マシンのUEFIファームウェアーでIPv4とIPv6のPXEサポートを制御します。
 
+オプションは仮想マシンが起動したときに読み込まれ、インスタンス自身に設定する必要があります。プロファイルから継承した値は無視されます。
 ```
 
 ```{config:option} boot.stop.priority instance-boot
@@ -2366,6 +2460,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :shortdesc: "インスタンスをどの順序で停止するか"
 :type: "integer"
 一番大きな値のインスタンスが最初に停止されます。
+この順序はプロジェクト内にのみ適用され、プロジェクトは並列に開始されます。
 ```
 
 <!-- config group instance-boot end -->
@@ -2475,7 +2570,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 
 ```{config:option} cluster.evacuate instance-miscellaneous
 :defaultdesc: "`auto`"
-:liveupdate: "no"
+:liveupdate: "yes"
 :shortdesc: "インスタンスを退避する際に何をするか"
 :type: "string"
 `cluster.evacuate`はクラスタメンバーが退避される際にインスタンスがどのように扱われるかを制御します。
@@ -2494,19 +2589,19 @@ VMでは、このオプションはファイルシステムディスクデバイ
 詳細は{ref}`cluster-evacuate`を参照してください。
 ```
 
+```{config:option} environment.* instance-miscellaneous
+:liveupdate: "yes"
+:shortdesc: "自由形式のキー/バリュー環境変数"
+:type: "string"
+ブートと実行中に設定される追加の環境変数。
+```
+
 ```{config:option} linux.kernel_modules instance-miscellaneous
 :condition: "container"
 :liveupdate: "yes"
 :shortdesc: "インスタンスの起動前にロードするカーネルモジュール"
 :type: "string"
 カーネルモジュールをカンマ区切りリストで指定します。
-```
-
-```{config:option} environment.* instance-miscellaneous
-:liveupdate: "yes"
-:shortdesc: "自由形式のキー/バリュー環境変数"
-:type: "string"
-ブートと実行中に設定される追加の環境変数。
 ```
 
 ```{config:option} linux.sysctl.* instance-miscellaneous
@@ -2518,21 +2613,21 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```
 
 ```{config:option} smbios11.* instance-miscellaneous
-:liveupdate: "yes"
+:liveupdate: "no"
 :shortdesc: "自由形式の`SMBIOS Type 11`のキー/バリュー"
 :type: "string"
 `SMBIOS Type 11`の設定キー。
 ```
 
 ```{config:option} systemd.credential-binary.* instance-miscellaneous
-:liveupdate: "yes"
+:liveupdate: "yes （コンテナのみ）"
 :shortdesc: "systemdの機密情報のキー/値、値はBase64エンコード"
 :type: "string"
 コンテナでは読み取り専用のbindマウント、仮想マシンでは`SMBIOS Type 11`のデータとして渡されるsystemdの機密情報のキー/値ペアー。値はBase64エンコードされます。
 ```
 
 ```{config:option} systemd.credential.* instance-miscellaneous
-:liveupdate: "yes"
+:liveupdate: "yes （コンテナのみ）"
 :shortdesc: "systemdの機密情報のキー/値"
 :type: "string"
 コンテナでは読み取り専用のbindマウント、仮想マシンでは`SMBIOS Type 11`のデータとして渡されるsystemdの機密情報のキー/値ペアー。
@@ -2661,7 +2756,7 @@ NVRAM生成時に、オプションで`<attributes>:`（`<attributes>`は整数�
 ```
 
 ```{config:option} raw.apparmor instance-raw
-:liveupdate: "yes"
+:liveupdate: "yes （コンテナのみ）"
 :shortdesc: "AppArmorプロファイルのエントリ"
 :type: "blob"
 指定されたエントリは生成されるプロファイルに追加されます。
@@ -2765,7 +2860,7 @@ CPUのどれだけを使えるか制御するため、パーセント（`50%`）
 ```
 
 ```{config:option} limits.cpu.nodes instance-resource-limits
-:liveupdate: "yes"
+:liveupdate: "yes （コンテナのみ）"
 :shortdesc: "どのNUMAノード上にインスタンスのCPUを配置するか"
 :type: "string"
 インスタンスのCPUを配置するNUMAノードIDのカンマ区切りリストか範囲。
@@ -2788,7 +2883,7 @@ CPUのどれだけを使えるか制御するため、パーセント（`50%`）
 
 ```{config:option} limits.disk.priority instance-resource-limits
 :defaultdesc: "`5` (medium)"
-:liveupdate: "yes"
+:liveupdate: "yes （コンテナのみ）"
 :shortdesc: "インスタンスのI/Oリクエストの優先度"
 :type: "integer"
 負荷がかかった際のインスタンスのI/Oリクエストにどれぐらいの優先度を与えるかを制御します。
@@ -2864,7 +2959,7 @@ CPUのどれだけを使えるか制御するため、パーセント（`50%`）
 ```{config:option} limits.memory.hotplug instance-resource-limits
 :condition: "virtual machine"
 :defaultdesc: "`true`"
-:liveupdate: "yes"
+:liveupdate: "no"
 :shortdesc: "ホットプラグされるメモリーの上限を制御するかまたはメモリホットプラグを無効にする。"
 :type: "string"
 このオプションを`false`に設定すると、メモリホットプラグを完全に無効にします。
@@ -2975,7 +3070,7 @@ cgoup2のシステムではスワップの優先度の制御ができないた�
 ```{config:option} security.agent.metrics instance-security
 :condition: "virtual machine"
 :defaultdesc: "`true`"
-:liveupdate: "no"
+:liveupdate: "yes"
 :shortdesc: "状態とメトリクスを`incus-agent`に問い合わせるかどうか"
 :type: "bool"
 
@@ -3040,7 +3135,7 @@ BPFファイルシステムはいずれかの`security.bpffs.delegate_*`オプ�
 
 ```{config:option} security.guestapi instance-security
 :defaultdesc: "`true`"
-:liveupdate: "no"
+:liveupdate: "yes"
 :shortdesc: "インスタンス内に`/dev/incus`を作るかどうか"
 :type: "bool"
 詳細は{ref}`dev-incus`を参照してください。
@@ -3077,6 +3172,15 @@ BPFファイルシステムはいずれかの`security.bpffs.delegate_*`オプ�
 :liveupdate: "no"
 :shortdesc: "使用するidmapのサイズ"
 :type: "integer"
+
+```
+
+```{config:option} security.iommu instance-security
+:condition: "virtual machine"
+:defaultdesc: "`false`"
+:liveupdate: "no"
+:shortdesc: "仮想IOMMUを有効にするかどうか、デバイスのパススルーとネストに有用"
+:type: "bool"
 
 ```
 
@@ -3136,7 +3240,7 @@ BPFファイルシステムはいずれかの`security.bpffs.delegate_*`オプ�
 
 ```{config:option} security.selinux.domain instance-security
 :condition: "container or virtual machine"
-:defaultdesc: "自動検出（コンテナは`container_init_t`、VMは`qemu_t`）"
+:defaultdesc: "自動検出（コンテナは`container_init_t`か`spc_t`、VMは`qemu_t`か`svirt_t`）"
 :liveupdate: "no"
 :shortdesc: "SELinuxプロセスドメインのオーバーライド"
 :type: "string"
@@ -3168,7 +3272,7 @@ SELinux rootfsラベリングの振る舞いを制御します。
 
 ```{config:option} security.selinux.type instance-security
 :condition: "container or virtual machine"
-:defaultdesc: "自動検出（コンテナは`container_init_t`、VMは`qemu_t`）"
+:defaultdesc: "自動検出（コンテナは`container_init_t`、VMは`qemu_t`か`svirt_image_t`）"
 :liveupdate: "no"
 :shortdesc: "SELinuxファイルタイプのオーバーライド"
 :type: "string"
@@ -3457,6 +3561,12 @@ cron設定自体がカンマを含むため、他の多くの設定キーと異�
 ネットワークデバイスの最後に使用されたIPアドレスのカンマ区切りリスト。
 ```
 
+```{config:option} volatile.<name>.last_state.kind instance-volatile
+:shortdesc: "ネットワークデバイスの元の種類"
+:type: "string"
+インスタンスに移動した物理デバイスの種類。
+```
+
 ```{config:option} volatile.<name>.last_state.migratable instance-volatile
 :shortdesc: "NICの元々のライブマイグレーション対応能力"
 :type: "string"
@@ -3485,6 +3595,12 @@ PCIデバイスをインスタンスに割り当てる際に使用された親�
 :shortdesc: "PCIの親のスロット名"
 :type: "string"
 親のホストデバイスのPCIスロット名。
+```
+
+```{config:option} volatile.<name>.last_state.rebar.<N>.size instance-volatile
+:shortdesc: "PCIの元のリサイズ可能なBARのサイズ"
+:type: "string"
+PCIデバイスのリサイズ可能なBAR `N`のバイト単位の元のサイズ。
 ```
 
 ```{config:option} volatile.<name>.last_state.representor instance-volatile
@@ -3969,7 +4085,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :default: "`incus`"
 :shortdesc: "DHCPのクライアントに広告しDNSの名前解決に使用するドメイン"
 :type: "string"
-
+`none`に設定するとドメインを広告せずインスタンス名をドメインを使わずに解決します。
 ```
 
 ```{config:option} dns.include_hosts network_bridge-common
@@ -4001,7 +4117,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :default: "-"
 :shortdesc: "完全なドメインサーチのカンマ区切りリスト、デフォルトは`dns.domain`の値"
 :type: "string"
-
+`none`に設定するとサーチリストを広告しません。
 ```
 
 ```{config:option} dns.zone.forward network_bridge-common
@@ -4553,7 +4669,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :default: "`incus`"
 :shortdesc: "DHCPのクライアントに広告しDNSの名前解決に使用するドメイン"
 :type: "string"
-
+`none`に設定するとドメインを広告せずインスタンス名をドメインを使わずに解決します。
 ```
 
 ```{config:option} dns.mode network_ovn-common
@@ -4574,7 +4690,7 @@ NVIDIA仮想GPUインスタンスUUID。
 ```{config:option} dns.search network_ovn-common
 :shortdesc: "完全なドメインサーチのカンマ区切りリスト、デフォルトは`dns.domain`の値"
 :type: "string"
-
+`none`に設定するとサーチリストを広告しません。
 ```
 
 ```{config:option} dns.zone.forward network_ovn-common
@@ -4729,7 +4845,7 @@ NVIDIA仮想GPUインスタンスUUID。
 ```{config:option} parent network_ovn-common
 :shortdesc: "論理ルーターとアップリンクを共有する親のOVNネットワーク"
 :type: "string"
-
+親は同じプロジェクトのOVNネットワークか`restricted.networks.access`でデフォルトプロジェクトから共有されるOVNネットワークを設定できます。
 ```
 
 ```{config:option} security.acls network_ovn-common
@@ -4912,6 +5028,14 @@ NVIDIA仮想GPUインスタンスUUID。
 :shortdesc: "アタッチ先のVLAN ID"
 :type: "integer"
 
+```
+
+```{config:option} vlan.ingress network_physical-common
+:condition: "親は既存のブリッジでなければならない"
+:shortdesc: "タグなしのトラフィックも受け取るイングレスVLAN ID（`vlan`と`security.mac_filtering`が必要）"
+:type: "integer"
+インスタンスが2番目のVLAN（`vlan`）で送信して戻りのトラフィックをイングレスVLANで受け取るプライベートVLANで使われる。
+ネイティブのLinuxブリッジのみでサポート。
 ```
 
 ```{config:option} vlan.tagged network_physical-common
@@ -5143,7 +5267,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :initialvaluedesc: "`true`"
 :shortdesc: "プロジェクトに異なる組のストレージバケットを使用するかどうか"
 :type: "bool"
-
+無効の場合、プロジェクトは`default`プロジェクトのバケットを共有します。
 ```
 
 ```{config:option} features.storage.volumes project-features
@@ -5151,7 +5275,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :initialvaluedesc: "`true`"
 :shortdesc: "プロジェクトに異なる組のストレージボリュームを使用するかどうか"
 :type: "bool"
-
+無効の場合、プロジェクトは`default`プロジェクトのストレージボリュームを共有します。
 ```
 
 <!-- config group project-features end -->
@@ -5227,6 +5351,13 @@ NVIDIA仮想GPUインスタンスUUID。
 設定できる値は`allow`か`block`です。
 ```
 
+```{config:option} restricted.backups.servers project-restricted
+:shortdesc: "バックアップのインポート元に使えるサーバー"
+:type: "string"
+バックアップのインポート元として使えるサーバーのカンマ区切りリストを指定（`host`か`host:port`、URL内で使われる）。
+このオプションが設定されない場合、制限されたプロジェクトはURLからバックアップをインポートできません。
+```
+
 ```{config:option} restricted.cluster.groups project-restricted
 :shortdesc: "ターゲットできるクラスタグループ"
 :type: "string"
@@ -5239,6 +5370,7 @@ NVIDIA仮想GPUインスタンスUUID。
 :type: "string"
 設定できる値は`allow`か`block`です。
 `allow`に設定すると、このオプションはインスタンスの作成や移動時にクラスタメンバー（直接あるいはグループ経由で）のターゲットを許可します。
+単一のグループがリストされている場合、targetなしで作成したインスタンスはそのグループに配置されます。
 ```
 
 ```{config:option} restricted.containers.interception project-restricted
@@ -5318,6 +5450,8 @@ NVIDIA仮想GPUインスタンスUUID。
 - `block`に設定すると、このオプションはすべてのネットワークデバイスの使用を禁止します。
 - `managed`に設定すると、このオプションは`network=`が設定されいているネットワークデバイスの使用のみを許可します。
 - `allow`に設定すると、どのネットワークデバイスを使えるかについて制限はありません。
+
+`allow`に設定されない限り、ネットワークデバイスの`host_name`は設定できません。
 ```
 
 ```{config:option} restricted.devices.pci project-restricted
@@ -5387,7 +5521,7 @@ Possible values are `allow` or `block`.
 このプロジェクト内で使用できるネットワーク名のカンマ区切りリストを指定します。
 このオプションを設定しない場合、すべてのネットワークが使用できます。
 
-{config:option}`project-features:features.networks`が有効な制限されたプロジェクトでは、デフォルトプロジェクトでリストされたネットワークがプロジェクトに共有され、共有された名前はプロジェクト自身のネットワークでは利用できません。
+{config:option}`project-features:features.networks`が有効な制限されたプロジェクトでは、デフォルトプロジェクトでリストされたネットワークがプロジェクトに共有され、共有された名前はプロジェクト自身のネットワークでは利用できません。共有されたOVNネットワークはプロジェクト自身のOVNネットワークの`parent`になれます。
 
 この設定は{config:option}`project-restricted:restricted.devices.nic`設定に依存することに注意してください。
 ```
@@ -5404,6 +5538,7 @@ Possible values are `allow` or `block`.
 :type: "string"
 このプロジェクト内で使うために割り当てられるuplinkのネットワークからのネットワークサブネットのカンマ区切りリストを指定します。
 `<uplink>:<subnet>`の形式で指定します。
+ブリッジNIC上のホスト側のルートはそのネットワークにリストされているサブネット内である必要があります。
 ```
 
 ```{config:option} restricted.networks.uplinks project-restricted
@@ -5743,7 +5878,8 @@ See {ref}`cluster-https-address`.
 :scope: "global"
 :shortdesc: "1回のリバランスの実行で移動するインスタンスの最大数"
 :type: "integer"
-
+ライブマイグレーション可能な仮想マシンのみが移動されます。
+この数のインスタンスが移動されたらリバランシングの実行は停止します。
 ```
 
 ```{config:option} cluster.rebalance.cooldown server-cluster
@@ -5751,7 +5887,8 @@ See {ref}`cluster-https-address`.
 :scope: "global"
 :shortdesc: "一度動かしたインスタンスを再度動かさないように維持する期間"
 :type: "string"
-
+リバランシングの実行で移動したインスタンスはこの設定の時間が過ぎるまでは再度動かしません。
+設定できる値はスペース区切りの`<integer><unit>`のフィールド列で、単位は`S`、`M`、`H`、`d`、`w`、`m`、`y`のどれかです。
 ```
 
 ```{config:option} cluster.rebalance.interval server-cluster
@@ -5759,7 +5896,7 @@ See {ref}`cluster-https-address`.
 :scope: "global"
 :shortdesc: "リバランスを検討する頻度（分単位）。無効にするには0を指定（デフォルト）"
 :type: "integer"
-
+実行の都度、クラスタリーダーはオンラインの各メンバーをそのメモリ使用量と1分のロードアベレージをCPU数に対して、両方をパーセントで平均してスコアをつけます。メンバーはCPUアーキテクチャー毎に比較され、仮想マシンは一番負荷が高いメンバーから低いメンバーへライブマイグレーションします。
 ```
 
 ```{config:option} cluster.rebalance.threshold server-cluster
@@ -5767,7 +5904,8 @@ See {ref}`cluster-https-address`.
 :scope: "global"
 :shortdesc: "マイグレーションをトリガーするのに必要なもっとも忙しいサーバーともっとも暇なサーバーの負荷の差異のパーセンテージ"
 :type: "integer"
-
+負荷が最も高いサーバーと最も低いサーバー間のスコアのギャップの差異を最も負荷が高いサーバーのスコアのパーセンテージで表した値。
+これは`10`から`100`の間の値である必要があります。
 ```
 
 <!-- config group server-cluster end -->
@@ -6788,13 +6926,6 @@ LXCFSは通常はホスト上の単一のファイルシステムを経由して
 
 <!-- config group storage_linstor-common end -->
 <!-- config group storage_lvm-common start -->
-```{config:option} block.type storage_lvm-common
-:condition: "ブロックベースのボリューム"
-:default: "`volume.block.type`と同じ"
-:shortdesc: "ブロックボリュームのタイプ"
-
-```
-
 ```{config:option} lvm.metadata_size storage_lvm-common
 :default: "`0` （自動）"
 :scope: "global"
@@ -7536,6 +7667,15 @@ LXCFSは通常はホスト上の単一のファイルシステムを経由して
 
 ```
 
+```{config:option} block.type storage_volume_lvm-common
+:condition: "`lvmcluster`ドライバー、VM、またはコンテントタイプが`block`のカスタムボリューム"
+:default: "`volume.block.type`と同じか`qcow2`"
+:shortdesc: "ブロックボリュームのタイプ"
+:type: "string"
+設定可能な値は`qcow2`と`raw`。
+ボリューム作成後はタイプは変更できません。
+```
+
 ```{config:option} initial.gid storage_volume_lvm-common
 :condition: "コンテントタイプ`filesystem`のカスタムボリューム"
 :default: "`volume.initial.gid`と同じか`0`"
@@ -7560,8 +7700,16 @@ LXCFSは通常はホスト上の単一のファイルシステムを経由して
 
 ```
 
+```{config:option} lvm.snapshots.chunk_size storage_volume_lvm-common
+:condition: "thinプールなしのプール"
+:default: "`volume.lvm.snapshots.chunk_size`と同じかLVMのデフォルト（4KiB）"
+:shortdesc: "新しいスナップショットのcopy-on-writeチャンクサイズ（4KiBと512KiBの間の2のべき乗の値）"
+:type: "string"
+
+```
+
 ```{config:option} lvm.stripes storage_volume_lvm-common
-:condition: "-"
+:condition: "thinプールなしのプール（`lvm.use_thinpool=false`か`lvmcluster`ドライバー）"
 :default: "`volume.lvm.stripes`と同じ"
 :shortdesc: "新しいボリューム（あるいはthin poolボリューム）に使用するストライプ数"
 :type: "string"
@@ -7569,7 +7717,7 @@ LXCFSは通常はホスト上の単一のファイルシステムを経由して
 ```
 
 ```{config:option} lvm.stripes.size storage_volume_lvm-common
-:condition: "-"
+:condition: "thinプールなしのプール（`lvm.use_thinpool=false`か`lvmcluster`ドライバー）"
 :default: "`volume.lvm.stripes.size`と同じ"
 :shortdesc: "使用するストライプのサイズ（最低4096バイトで512バイトの倍数を指定）"
 :type: "string"
@@ -7577,11 +7725,12 @@ LXCFSは通常はホスト上の単一のファイルシステムを経由して
 ```
 
 ```{config:option} lvmcluster.remove_snapshots storage_volume_lvm-common
-:condition: "-"
+:condition: "`lvmcluster`ドライバー"
 :default: "`volume.lvmcluster.remove_snapshots`と同じか`false`"
 :shortdesc: "スナップショットを必要に応じて削除"
 :type: "bool"
-
+`qcow2`ボリュームの最新のスナップショットだけが復元できます。
+このオプションが有効な場合、古いスナップショットを復元すると、それより後に作成されたすべてのスナップショットが削除されます。
 ```
 
 ```{config:option} migration.follow_instance storage_volume_lvm-common

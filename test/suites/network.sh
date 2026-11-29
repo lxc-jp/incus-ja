@@ -39,12 +39,28 @@ test_network() {
     kill -0 "${victim_pid}"
     kill -9 "${victim_pid}"
     wait "${victim_pid}" || true
+
+    # Test that an empty dnsmasq.pid (left by a power loss) doesn't prevent the network from starting
+    dnsmasq_pid="$(awk '/^pid/ {print $2}' "${INCUS_DIR}/networks/inct$$/dnsmasq.pid")"
+    kill -9 "${dnsmasq_pid}"
+    : > "${INCUS_DIR}/networks/inct$$/dnsmasq.pid"
+    incus network set inct$$ dns.include_hosts=true
+    [ -s "${INCUS_DIR}/networks/inct$$/dnsmasq.pid" ]
     incus network delete inct$$
 
     # Standard bridge with random subnet and a bunch of options
     incus network create inct$$
     incus network set inct$$ dns.mode dynamic
     incus network set inct$$ dns.domain blah
+
+    # Check "none" stops dnsmasq from advertising a domain or a search list.
+    incus network set inct$$ dns.domain none
+    dnsmasq_pid="$(awk '/^pid/ {print $2}' "${INCUS_DIR}/networks/inct$$/dnsmasq.pid")"
+    ! tr '\0' '\n' < "/proc/${dnsmasq_pid}/cmdline" | grep -xF -- "-s" || false
+    incus network set inct$$ dns.domain blah dns.search none
+    dnsmasq_pid="$(awk '/^pid/ {print $2}' "${INCUS_DIR}/networks/inct$$/dnsmasq.pid")"
+    tr '\0' '\n' < "/proc/${dnsmasq_pid}/cmdline" | grep -xF -- "--dhcp-option-force=119"
+    incus network unset inct$$ dns.search
     incus network set inct$$ ipv4.routing false
     incus network set inct$$ ipv6.routing false
     incus network set inct$$ ipv6.dhcp.stateful true

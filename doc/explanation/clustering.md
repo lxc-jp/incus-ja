@@ -78,8 +78,8 @@ stand-by メンバーのデフォルトの数（{config:option}`server-cluster:c
 サーバーを再びオンラインに復旧できないあるいはしたくない場合、[クラスタからメンバーを削除](cluster-manage-delete-members) できます。
 
 応答しないメンバーをオフラインと判断する秒数は[`cluster.offline_threshold`](server-options-cluster)設定で調整できます。
-デフォルト値は 20 秒です。
-最小値は 10 秒です。
+デフォルト値は20秒です。
+値は10秒より大きい必要があります。
 
 オフラインのメンバーからインスタンスを自動的に{ref}`退避 <cluster-evacuate>`するには、{config:option}`server-cluster:cluster.offline_threshold`設定をゼロでない値に設定してください。
 
@@ -233,8 +233,8 @@ Incus に現在適用されているスクリプトレットを見るには`incu
 - `get_cluster_member_resources(member_name)`: クラスタメンバーのリソースについての情報を取得する。[`api.Resources`](https://pkg.go.dev/github.com/lxc/incus/shared/api#Resources)の形式でリソースについての情報を含むオブジェクトを返す。`member_name`はリソース情報を取得する対象のクラスタメンバーの名前。
 - `get_cluster_member_state(member_name)`: クラスタメンバーの状態を取得する。[`api.ClusterMemberState`](https://pkg.go.dev/github.com/lxc/incus/shared/api#ClusterMemberState)の形式でクラスタメンバーの状態を含むオブジェクトを返す。`member_name`は状態を取得する対象のクラスタメンバーの名前。
 - `get_instance_resources()`: インスタンスが必要とするリソースについての情報を取得する。[`scriptlet.InstanceResources`](https://pkg.go.dev/github.com/lxc/incus/shared/api/scriptlet/#InstanceResources)の形式でリソース情報を含むオブジェクトを返す。
-- `get_instances(location, project)`: プロジェクトやロケーションフィルターに基づいてインスタンスの一覧を取得する。[`[]api.Instance`](https://pkg.go.dev/github.com/lxc/incus/shared/api#Instance)の形式でインスタンスの一覧を返す。
-- `get_instances_count(location, project, pending)`: プロジェクトやロケーションのフィルターに基づくインスタンス数。この数にはまだデータベースレコードが存在しない現在作成中のインスタンスを含む場合があります。
+- `get_instances(project, location)`: プロジェクトやロケーションフィルターに基づいてインスタンスの一覧を取得する。[`[]api.Instance`](https://pkg.go.dev/github.com/lxc/incus/shared/api#Instance)の形式でインスタンスの一覧を返す。
+- `get_instances_count(project, location, pending)`: プロジェクトやロケーションのフィルターに基づくインスタンス数。この数にはまだデータベースレコードが存在しない現在作成中のインスタンスを含む場合があります。
 - `get_cluster_members(group)`: クラスタグループに基づいてクラスタメンバーの一覧を取得する。[`[]api.ClusterMember`](https://pkg.go.dev/github.com/lxc/incus/shared/api#ClusterMember)の形式でクラスタメンバーの一覧を返す。
 - `get_project(name)`: プロジェクト名に基づいてプロジェクトオブジェクトを取得する。[`api.Project`](https://pkg.go.dev/github.com/lxc/incus/shared/api#Project)の形式でプロジェクトオブジェクトを返す。
 

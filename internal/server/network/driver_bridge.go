@@ -30,6 +30,7 @@ import (
 	"github.com/lxc/incus/v7/internal/server/dnsmasq/dhcpalloc"
 	firewallDrivers "github.com/lxc/incus/v7/internal/server/firewall/drivers"
 	"github.com/lxc/incus/v7/internal/server/ip"
+	"github.com/lxc/incus/v7/internal/server/locking"
 	"github.com/lxc/incus/v7/internal/server/network/acl"
 	addressset "github.com/lxc/incus/v7/internal/server/network/address-set"
 	"github.com/lxc/incus/v7/internal/server/project"
@@ -529,7 +530,7 @@ func (n *bridge) Validate(config map[string]string, clientType request.ClientTyp
 		"dns.nameservers": validate.Optional(validate.IsListOf(validate.IsNetworkAddress)),
 
 		// gendoc:generate(entity=network_bridge, group=common, key=dns.domain)
-		//
+		// Set to `none` to not advertise a domain and resolve instance names without one.
 		// ---
 		//  type: string
 		//  condition: -
@@ -556,7 +557,7 @@ func (n *bridge) Validate(config map[string]string, clientType request.ClientTyp
 		"dns.mode": validate.Optional(validate.IsOneOf("dynamic", "managed", "none")),
 
 		// gendoc:generate(entity=network_bridge, group=common, key=dns.search)
-		//
+		// Set to `none` to not advertise a search list.
 		// ---
 		//  type: string
 		//  condition: -
@@ -1046,6 +1047,14 @@ func (n *bridge) setup(oldConfig map[string]string) error {
 		return nil
 	}
 
+	// Concurrent setups would race on stopping and starting dnsmasq.
+	unlock, err := locking.Lock(context.TODO(), fmt.Sprintf("network.bridge.%s", n.name))
+	if err != nil {
+		return err
+	}
+
+	defer unlock()
+
 	n.logger.Debug("Setting up network")
 
 	reverter := revert.New()
@@ -1058,8 +1067,6 @@ func (n *bridge) setup(oldConfig map[string]string) error {
 			return err
 		}
 	}
-
-	var err error
 
 	// Build up the bridge interface's settings.
 	bridge := ip.Bridge{
@@ -1509,7 +1516,10 @@ func (n *bridge) setup(oldConfig map[string]string) error {
 			}
 
 			dnsSearch := n.config["dns.search"]
-			if dnsSearch != "" {
+			if dnsSearch == "none" {
+				// An empty value stops dnsmasq from sending the option.
+				dnsmasqCmd = append(dnsmasqCmd, "--dhcp-option-force=119")
+			} else if dnsSearch != "" {
 				dnsmasqCmd = append(dnsmasqCmd, fmt.Sprintf("--dhcp-option-force=119,%s", strings.Trim(dnsSearch, " ")))
 			}
 
@@ -1710,6 +1720,14 @@ func (n *bridge) setup(oldConfig map[string]string) error {
 			}
 		} else {
 			dnsmasqCmd = append(dnsmasqCmd, fmt.Sprintf("--dhcp-option-force=option6:dns-server,[%s]", ipAddress.String()))
+		}
+
+		dnsSearch := n.config["dns.search"]
+		if dnsSearch == "none" {
+			// An empty value stops dnsmasq from sending the option.
+			dnsmasqCmd = append(dnsmasqCmd, "--dhcp-option-force=option6:domain-search")
+		} else if dnsSearch != "" {
+			dnsmasqCmd = append(dnsmasqCmd, fmt.Sprintf("--dhcp-option-force=option6:domain-search,%s", strings.ReplaceAll(dnsSearch, " ", "")))
 		}
 
 		// Disable receiving router advertisements from guests.
@@ -1963,10 +1981,15 @@ func (n *bridge) setup(oldConfig map[string]string) error {
 			dnsDomain = "incus"
 		}
 
-		if n.config["dns.mode"] != "none" {
+		if n.config["dns.mode"] != "none" && dnsDomain != "none" {
 			dnsmasqCmd = append(dnsmasqCmd, "-s", dnsDomain)
 			dnsmasqCmd = append(dnsmasqCmd, "--interface-name", fmt.Sprintf("_gateway.%s,%s", dnsDomain, n.name))
 			dnsmasqCmd = append(dnsmasqCmd, "-S", fmt.Sprintf("/%s/", dnsDomain))
+		}
+
+		// Only use the generated names in managed mode, ignoring those supplied by DHCP clients.
+		if n.config["dns.mode"] == "" || n.config["dns.mode"] == "managed" {
+			dnsmasqCmd = append(dnsmasqCmd, "--dhcp-ignore-names")
 		}
 
 		// Don't serve the host's /etc/hosts entries.
@@ -2236,7 +2259,7 @@ func (n *bridge) Update(newNetwork api.NetworkPut, targetNode string, clientType
 	// pending, then don't apply the new settings to the node, just to the database record (ready for the
 	// actual global create request to be initiated).
 	if n.Status() == api.NetworkStatusPending || n.LocalStatus() == api.NetworkStatusPending {
-		return n.update(newNetwork, targetNode, clientType)
+		return n.update(newNetwork, targetNode, clientType, cluster.NotifyAll)
 	}
 
 	reverter := revert.New()
@@ -2247,7 +2270,7 @@ func (n *bridge) Update(newNetwork api.NetworkPut, targetNode string, clientType
 		// Define a function which reverts everything.
 		reverter.Add(func() {
 			// Reset changes to all nodes and database.
-			_ = n.update(oldNetwork, targetNode, clientType)
+			_ = n.update(oldNetwork, targetNode, clientType, cluster.NotifyAll)
 
 			// Reset any change that was made to local bridge.
 			_ = n.setup(newNetwork.Config)
@@ -2304,7 +2327,7 @@ func (n *bridge) Update(newNetwork api.NetworkPut, targetNode string, clientType
 	}
 
 	// Apply changes to all nodes and database.
-	err = n.update(newNetwork, targetNode, clientType)
+	err = n.update(newNetwork, targetNode, clientType, cluster.NotifyAll)
 	if err != nil {
 		return err
 	}
@@ -3489,7 +3512,8 @@ func (n *bridge) Leases(projectName string, clientType request.ClientType) ([]ap
 			mac := GetMACSlice(fields[1])
 			macStr := strings.Join(mac, ":")
 
-			if len(macStr) < 17 && fields[4] != "" {
+			// A short hardware address may be a DHCPv6 IAID, the MAC then ends the DUID.
+			if len(macStr) < 17 && len(fields[4]) >= 17 {
 				macStr = fields[4][len(fields[4])-17:]
 			}
 
@@ -3530,9 +3554,9 @@ func (n *bridge) Leases(projectName string, clientType request.ClientType) ([]ap
 		}
 	}
 
-	// Collect leases from other servers.
+	// Collect leases from the online members.
 	if clientType == request.ClientTypeNormal {
-		notifier, err := cluster.NewNotifier(n.state, n.state.Endpoints.NetworkCert(), n.state.ServerCert(), cluster.NotifyAll)
+		notifier, err := cluster.NewNotifier(n.state, n.state.Endpoints.NetworkCert(), n.state.ServerCert(), cluster.NotifyAlive)
 		if err != nil {
 			return nil, err
 		}

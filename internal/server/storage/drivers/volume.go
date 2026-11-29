@@ -94,6 +94,15 @@ const ContentTypeBlock = ContentType("block")
 // ContentTypeISO indicates the volume will be an ISO which is read-only, and uses the ISO 9660 filesystem.
 const ContentTypeISO = ContentType("iso")
 
+// VolumeAccessMode indicates how a volume is locked between cluster members.
+type VolumeAccessMode string
+
+// VolumeAccessModeShared allows other cluster members to activate the volume.
+const VolumeAccessModeShared = VolumeAccessMode("shared")
+
+// VolumeAccessModeExclusive restricts activation of the volume to the local cluster member.
+const VolumeAccessModeExclusive = VolumeAccessMode("exclusive")
+
 // VolumePostHook function returned from a storage action that should be run later to complete the action.
 type VolumePostHook func(vol Volume) error
 
@@ -652,6 +661,54 @@ func (v Volume) ConfigSize() string {
 	return size
 }
 
+// ConfigSizeFromHint returns the size to use for a new image volume given the image's size hint.
+// A block backed filesystem volume uses the hint when it's smaller than ConfigSize, a block volume
+// when it's larger, so the hint only ever saves space or avoids a resize after unpacking.
+// An error is returned if the hint is invalid or smaller than minSizeBytes.
+func (v Volume) ConfigSizeFromHint(sizeHint string, minSizeBytes int64) (string, error) {
+	size := v.ConfigSize()
+
+	if sizeHint == "" {
+		return size, nil
+	}
+
+	if v.contentType == ContentTypeFS && !v.IsBlockBacked() {
+		return size, nil
+	}
+
+	if v.contentType != ContentTypeFS && v.contentType != ContentTypeBlock {
+		return size, nil
+	}
+
+	hintBytes, err := units.ParseByteSizeString(sizeHint)
+	if err != nil {
+		return "", fmt.Errorf("Invalid size hint %q: %w", sizeHint, err)
+	}
+
+	if hintBytes <= 0 {
+		return "", fmt.Errorf("Invalid size hint %q: Must be greater than zero", sizeHint)
+	}
+
+	if hintBytes < minSizeBytes {
+		return "", fmt.Errorf("Invalid size hint %q: Smaller than the image (%d bytes)", sizeHint, minSizeBytes)
+	}
+
+	sizeBytes, err := units.ParseByteSizeString(size)
+	if err != nil {
+		return "", err
+	}
+
+	if v.contentType == ContentTypeFS && hintBytes >= sizeBytes {
+		return size, nil
+	}
+
+	if v.contentType == ContentTypeBlock && hintBytes <= sizeBytes {
+		return size, nil
+	}
+
+	return fmt.Sprintf("%d", hintBytes), nil
+}
+
 // ConfigSizeFromSource derives the volume size to use for a new volume when copying from a source volume.
 // Where possible (if the source volume has a volatile.rootfs.size property), it checks that the source volume
 // isn't larger than the volume's "size" setting and the pool's "volume.size" setting.
@@ -754,6 +811,13 @@ func (v Volume) Clone() Volume {
 	return NewVolume(v.driver, v.pool, v.volType, v.contentType, v.name, newConfig, newPoolConfig)
 }
 
+// OperationLockName returns the name of the lock held while a volume's content is being put in
+// place, so that access to the volume waits until it is ready. It omits the content type so the
+// filesystem and ISO/block forms of one custom volume share it.
+func (v Volume) OperationLockName() string {
+	return fmt.Sprintf("volume-operation_%s_%s_%s", v.Pool(), v.Type(), v.Name())
+}
+
 // forkfileLockName returns the forkfile lock name.
 func (v Volume) forkfileLockName() string {
 	return fmt.Sprintf("forkfile_%s_%s_%s", v.Pool(), v.Type(), v.Name())
@@ -799,6 +863,14 @@ func (v Volume) StopForkfile() {
 
 // FileSFTPConn returns a connection to the forkfile handler.
 func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
+	// Wait for any in-progress operation that is still putting this volume's content in place.
+	opUnlock, err := locking.Lock(context.TODO(), v.OperationLockName())
+	if err != nil {
+		return nil, err
+	}
+
+	opUnlock()
+
 	// Lock to avoid concurrent spawning.
 	spawnUnlock, err := locking.Lock(context.TODO(), v.forkfileLockName())
 	if err != nil {
@@ -956,6 +1028,8 @@ func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 			pidFile := filepath.Join(v.forkfileRunPath(), "forkfile.pid")
 			err = os.WriteFile(pidFile, fmt.Appendf(nil, "%d\n", forkfile.Process.Pid), 0o600)
 			if err != nil {
+				_ = forkfile.Process.Kill()
+				_ = forkfile.Wait()
 				return fmt.Errorf("Failed to write forkfile PID: %w", err)
 			}
 

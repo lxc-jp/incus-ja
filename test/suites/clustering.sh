@@ -280,6 +280,17 @@ test_clustering_membership() {
     INCUS_DIR="${INCUS_TWO_DIR}" incus query /1.0/metrics | grep -Fx 'incus_cluster_member_group{group="default",member="node1"} 1'
     INCUS_DIR="${INCUS_TWO_DIR}" incus query /1.0/metrics | grep -F 'incus_cluster_member{architecture="' | grep -F 'failure_domain="default",member="node1"} 1'
 
+    # Operations that only need the online members keep working.
+    INCUS_DIR="${INCUS_ONE_DIR}" ensure_import_testimage
+    INCUS_DIR="${INCUS_TWO_DIR}" incus image delete testimage
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network zone create "${prefix}.test"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network zone set "${prefix}.test" dns.nameservers="ns.${prefix}.test"
+    INCUS_DIR="${INCUS_TWO_DIR}" incus network zone get "${prefix}.test" dns.nameservers | grep -xF "ns.${prefix}.test"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus network zone delete "${prefix}.test"
+    INCUS_DIR="${INCUS_ONE_DIR}" incus storage set data rsync.bwlimit=10
+    INCUS_DIR="${INCUS_TWO_DIR}" incus storage get data rsync.bwlimit | grep -xF 10
+    INCUS_DIR="${INCUS_ONE_DIR}" incus storage unset data rsync.bwlimit
+
     # Gracefully remove a node and check trust certificate is removed.
     INCUS_DIR="${INCUS_ONE_DIR}" incus cluster list | grep node4
     INCUS_DIR="${INCUS_ONE_DIR}" incus admin sql global 'SELECT name FROM certificates WHERE type = 2' | grep node4
@@ -439,6 +450,13 @@ test_clustering_containers() {
     # Exec a command in the container via node1
     INCUS_DIR="${INCUS_ONE_DIR}" incus exec foo -- ls / | grep -qxF proc
 
+    # Ensure that waiting on node1 an op from node2 gets us response headers before op end.
+    op="$(curl -fsS --unix-socket "${INCUS_ONE_DIR}/unix.socket" -X POST -d '{"command": ["sleep", "5"], "wait-for-websocket": false}' incus/1.0/instances/foo/exec | jq -er .operation)"
+    headers="$(curl -fsS --max-time 15 -o "${TEST_DIR}/wait.json" -w '%{time_starttransfer}' --unix-socket "${INCUS_ONE_DIR}/unix.socket" "incus${op}/wait")"
+    [ "$(jq -r .metadata.metadata.return "${TEST_DIR}/wait.json")" = "0" ]
+    [ "${headers%%.*}" -lt 3 ]
+    rm "${TEST_DIR}/wait.json"
+
     # Pull, push and delete files from the container via node1
     ! INCUS_DIR="${INCUS_ONE_DIR}" incus file pull foo/non-existing-file "${TEST_DIR}/non-existing-file" || false
     mkdir "${TEST_DIR}/hello-world"
@@ -523,9 +541,13 @@ test_clustering_containers() {
         ! INCUS_DIR="${INCUS_TWO_DIR}" incus move egg --target node3 --stateless || false
         INCUS_DIR="${INCUS_ONE_DIR}" incus info egg | grep -q "Location: node1"
         INCUS_DIR="${INCUS_TWO_DIR}" incus stop -f egg
+
+        # Put it back where the rest of the test expects it.
+        INCUS_DIR="${INCUS_TWO_DIR}" incus move egg --target node3
+        INCUS_DIR="${INCUS_ONE_DIR}" incus info egg | grep -q "Location: node3"
     fi
 
-    # Create backup and attempt to move container. Move should fail and container should remain on node1.
+    # Create backup and attempt to move container. Move should fail and container should remain on node3.
     INCUS_DIR="${INCUS_THREE_DIR}" incus query -X POST --wait -d '{\"name\":\"foo\"}' /1.0/instances/egg/backups
     ! INCUS_DIR="${INCUS_THREE_DIR}" incus move egg --target node2 || false
     INCUS_DIR="${INCUS_THREE_DIR}" incus info egg | grep -q "Location: node3"
@@ -675,6 +697,14 @@ test_clustering_storage() {
         INCUS_DIR="${INCUS_TWO_DIR}" incus storage volume show pool1 vol2 | grep -q node2
         INCUS_DIR="${INCUS_ONE_DIR}" incus storage volume rename pool1 vol2 vol3 --target=node2
         INCUS_DIR="${INCUS_TWO_DIR}" incus storage volume show pool1 vol3 | grep -q node2
+
+        # Check volume state is reachable from a member not holding the volume.
+        INCUS_DIR="${INCUS_ONE_DIR}" incus project create statep -c features.storage.volumes=true
+        INCUS_DIR="${INCUS_ONE_DIR}" incus storage volume create pool1 volstate --project statep --target=node1
+        INCUS_DIR="${INCUS_TWO_DIR}" incus query "/1.0/storage-pools/pool1/volumes/custom/volstate/state?project=statep"
+        INCUS_DIR="${INCUS_TWO_DIR}" incus query "/1.0/storage-pools/pool1/volumes/custom/volstate/state?project=statep&target=node1"
+        INCUS_DIR="${INCUS_ONE_DIR}" incus storage volume delete pool1 volstate --project statep --target=node1
+        INCUS_DIR="${INCUS_ONE_DIR}" incus project delete statep
 
         # Delete pool and check cleaned up.
         INCUS_DIR="${INCUS_ONE_DIR}" incus storage volume delete pool1 vol1 --target=node1
@@ -2894,12 +2924,12 @@ test_clustering_image_refresh() {
 
     if [ "${poolDriver}" != "dir" ]; then
         incus admin sql global 'select name from storage_volumes'
-        # Check image storage volume records actually removed from relevant members and replaced with new fingerprint.
+        # The old image volumes stay while project foo still uses the image.
         if [ "${poolDriver}" = "ceph" ] || [ "${poolDriver}" = "linstor" ]; then
-            incus admin sql global 'select name from storage_volumes' | grep -Fc "${old_fingerprint}" | grep -Fx 0
+            incus admin sql global 'select name from storage_volumes' | grep -Fc "${old_fingerprint}" | grep -Fx 1
             incus admin sql global 'select name from storage_volumes' | grep -Fc "${new_fingerprint}" | grep -Fx 1
         else
-            incus admin sql global 'select name from storage_volumes' | grep -Fc "${old_fingerprint}" | grep -Fx 1
+            incus admin sql global 'select name from storage_volumes' | grep -Fc "${old_fingerprint}" | grep -Fx 3
             incus admin sql global 'select name from storage_volumes' | grep -Fc "${new_fingerprint}" | grep -Fx 2
         fi
     fi
@@ -3148,6 +3178,31 @@ test_clustering_evacuation() {
     INCUS_DIR="${INCUS_TWO_DIR}" incus info c5 | grep -q "Location: node1"
     INCUS_DIR="${INCUS_TWO_DIR}" incus info c6 | grep -q "Status: RUNNING"
     INCUS_DIR="${INCUS_TWO_DIR}" incus info c6 | grep -q "Location: node2"
+
+    # Instances going through a stop and start cycle follow the boot order of their project.
+    INCUS_DIR="${INCUS_ONE_DIR}" incus project create evac -c features.images=false -c features.profiles=false
+    INCUS_DIR="${INCUS_ONE_DIR}" incus launch testimage o1 --target=node1 -s pool1 -c cluster.evacuate=migrate -c boot.host_shutdown_timeout=1 -c boot.stop.priority=1 -c boot.autostart.priority=2 -c boot.autostart.delay=15
+    INCUS_DIR="${INCUS_ONE_DIR}" incus launch testimage o2 --target=node1 -s pool1 -c cluster.evacuate=migrate -c boot.host_shutdown_timeout=1 -c boot.stop.priority=2 -c boot.autostart.priority=1
+    INCUS_DIR="${INCUS_ONE_DIR}" incus launch testimage o3 --project evac --target=node1 -s pool1 -c cluster.evacuate=migrate -c boot.host_shutdown_timeout=1 -c boot.autostart.priority=1
+
+    (INCUS_CLI_TIMEOUT=600 INCUS_DIR="${INCUS_TWO_DIR}" stdbuf -oL incus monitor --all-projects --type=lifecycle --format=json > "${TEST_DIR}/events.log" 2>&1) &
+    MONITOR=$!
+    sleep 2
+
+    INCUS_DIR="${INCUS_TWO_DIR}" incus cluster evacuate node1 --force
+    INCUS_DIR="${INCUS_TWO_DIR}" incus cluster restore node1 --force
+    sleep 2
+    kill "${MONITOR}" || true
+
+    jq -r 'select(.metadata.action == "instance-stopped") | .metadata.source' "${TEST_DIR}/events.log" | grep -E '/o[12]' | head -2 | tr '\n' ' ' | grep -qF '/1.0/instances/o2 /1.0/instances/o1 '
+    jq -r 'select(.metadata.action == "instance-started") | .metadata.source' "${TEST_DIR}/events.log" | grep -E '/o[12]' | tr '\n' ' ' | grep -qF '/1.0/instances/o1 /1.0/instances/o2 /1.0/instances/o1 /1.0/instances/o2 '
+
+    # The delay of one project doesn't hold up another.
+    jq -r 'select(.metadata.action == "instance-started") | .metadata.source' "${TEST_DIR}/events.log" | grep -E '/o[123]' | head -3 | tail -1 | grep -qF '/1.0/instances/o2'
+
+    INCUS_DIR="${INCUS_TWO_DIR}" incus rm -f o1 o2
+    INCUS_DIR="${INCUS_TWO_DIR}" incus rm -f o3 --project evac
+    INCUS_DIR="${INCUS_TWO_DIR}" incus project delete evac
 
     # Clean up
     INCUS_DIR="${INCUS_TWO_DIR}" incus rm -f c1
@@ -3668,14 +3723,38 @@ test_clustering_groups() {
     incus project create foo -c features.images=false -c restricted=true -c restricted.cluster.groups=blah
     incus profile show default | incus profile edit default --project foo
 
-    # Check cannot create instance in restricted project that only allows blah group, when the only member that
-    # exists in the blah group also has scheduler.instance=group set (so it must be targeted via group or directly).
-    ! incus init testimage cluster:c1 --project foo || false
+    # Check that a restricted project allowing only the blah group targets it by default, reaching the member
+    # that has scheduler.instance=group set.
+    incus init testimage cluster:c1 --project foo
+    incus info cluster:c1 --project foo | grep -q "Location: node2"
+    [ "$(incus config get cluster:c1 volatile.cluster.group --project foo)" = "blah" ]
+    incus delete -f c1 --project foo
+
+    # Check that the allowed groups only apply while the project is restricted.
+    incus project set foo restricted=false
+    incus init testimage cluster:c1 --project foo
+    incus info cluster:c1 --project foo | grep -q "Location: node1"
+    [ "$(incus config get cluster:c1 volatile.cluster.group --project foo)" = "" ]
+    incus delete -f c1 --project foo
+    incus project set foo restricted=true
 
     # Check cannot create instance in restricted project when targeting a member that isn't in the restricted
     # project's allowed cluster groups list.
     ! incus init testimage cluster:c1 --project foo --target=node1 || false
     ! incus init testimage cluster:c1 --project foo --target=@foobar2 || false
+
+    # Check that a restricted project allowing several groups without any member accepting untargeted instances
+    # tells the user to target one of the groups.
+    incus cluster group create cluster:baz
+    incus cluster group assign cluster:node3 baz
+    incus project set foo restricted.cluster.groups=blah,baz
+    incus init testimage cluster:c1 --project foo 2>&1 | grep -F "target one of the project's cluster groups: blah, baz"
+    incus init testimage cluster:c1 --project foo --target=node3
+    incus info cluster:c1 --project foo | grep -q "Location: node3"
+    incus delete -f c1 --project foo
+    incus project set foo restricted.cluster.groups=blah
+    incus cluster group assign cluster:node3 default
+    incus cluster group delete cluster:baz
 
     # Check can create instance in restricted project when not targeting any specific member, but that it will only
     # be created on members within the project's allowed cluster groups list.
@@ -3782,6 +3861,11 @@ test_clustering_events() {
     INCUS_DIR="${INCUS_THREE_DIR}" stdbuf -oL incus monitor --type=lifecycle > "${TEST_DIR}/node3.log" &
     monitorNode3PID=$!
 
+    # Monitor a specific member through another one.
+    ! INCUS_DIR="${INCUS_ONE_DIR}" incus monitor --target node9 || false
+    INCUS_DIR="${INCUS_ONE_DIR}" stdbuf -oL incus monitor --target node2 --type=lifecycle > "${TEST_DIR}/target.log" &
+    monitorTargetPID=$!
+
     # Restart instance generating restart lifecycle event.
     INCUS_DIR="${INCUS_ONE_DIR}" incus restart -f c1
     INCUS_DIR="${INCUS_THREE_DIR}" incus restart -f c2
@@ -3792,6 +3876,11 @@ test_clustering_events() {
         cat "${TEST_DIR}/node${i}.log"
         grep -Fc "instance-restarted" "${TEST_DIR}/node${i}.log" | grep -Fx 2
     done
+
+    # Check the targeted stream got the events too.
+    grep -Fc "instance-restarted" "${TEST_DIR}/target.log" | grep -Fx 2
+    grep -Fc "location: node2" "${TEST_DIR}/target.log" | grep -Fx 1
+    kill -9 ${monitorTargetPID} || true
 
     # Switch into event-hub mode.
     INCUS_DIR="${INCUS_ONE_DIR}" incus cluster role add node1 event-hub
@@ -4118,6 +4207,9 @@ test_clustering_healing() {
     grep cluster-member-offline "${TEST_DIR}/events.log" | grep -q 'members/node3'
     ! grep -q cluster-member-healed "${TEST_DIR}/events.log" || false
     INCUS_DIR="${INCUS_ONE_DIR}" incus cluster list -f csv | grep node3 | grep -q OFFLINE
+
+    # Healing must also recover a member which died during its own evacuation.
+    INCUS_DIR="${INCUS_ONE_DIR}" incus admin sql global "UPDATE nodes SET state=3 WHERE name='node3'"
 
     # The evacuation only starts once the delay has elapsed.
     for _ in $(seq 240); do

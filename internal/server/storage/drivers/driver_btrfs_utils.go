@@ -451,42 +451,53 @@ func (d *btrfs) getSubvolumesMetaData(vol Volume) ([]BTRFSSubVolume, error) {
 		})
 	}
 
-	stdout := strings.Builder{}
-
-	poolMountPath := GetPoolMountPath(vol.pool)
-
 	if !d.state.OS.RunningInUserNS {
-		// List all subvolumes in the given filesystem with their UUIDs and received UUIDs.
-		err = subprocess.RunCommandWithFds(context.TODO(), nil, &stdout, "btrfs", "subvolume", "list", "-u", "-R", poolMountPath)
+		originUUIDs, err := d.getSubVolumeOriginUUIDs(vol.pool)
 		if err != nil {
 			return nil, err
 		}
 
-		uuidMap := make(map[string]string)
-		receivedUUIDMap := make(map[string]string)
-
-		scanner := bufio.NewScanner(strings.NewReader(stdout.String()))
-
-		for scanner.Scan() {
-			fields := strings.Fields(scanner.Text())
-
-			if len(fields) != 13 {
-				continue
-			}
-
-			uuidMap[filepath.Join(poolMountPath, fields[12])] = fields[10]
-
-			if fields[8] != "-" {
-				receivedUUIDMap[filepath.Join(poolMountPath, fields[12])] = fields[8]
-			}
-		}
-
 		for i, subVol := range subVols {
-			subVols[i].UUID = uuidMap[filepath.Join(vol.MountPath(), subVol.Path)]
+			subVols[i].UUID = originUUIDs[filepath.Join(vol.MountPath(), subVol.Path)]
 		}
 	}
 
 	return subVols, nil
+}
+
+// getSubVolumeOriginUUIDs returns the UUID identifying each subvolume of the pool in a send stream, keyed by path.
+// That is the received UUID of a received subvolume and the subvolume's own UUID otherwise.
+func (d *btrfs) getSubVolumeOriginUUIDs(poolName string) (map[string]string, error) {
+	stdout := strings.Builder{}
+
+	poolMountPath := GetPoolMountPath(poolName)
+
+	// List all subvolumes in the given filesystem with their UUIDs and received UUIDs.
+	err := subprocess.RunCommandWithFds(context.TODO(), nil, &stdout, "btrfs", "subvolume", "list", "-u", "-R", poolMountPath)
+	if err != nil {
+		return nil, err
+	}
+
+	originUUIDs := make(map[string]string)
+
+	scanner := bufio.NewScanner(strings.NewReader(stdout.String()))
+
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+
+		if len(fields) != 13 {
+			continue
+		}
+
+		originUUID := fields[10]
+		if fields[8] != "-" {
+			originUUID = fields[8]
+		}
+
+		originUUIDs[filepath.Join(poolMountPath, fields[12])] = originUUID
+	}
+
+	return originUUIDs, nil
 }
 
 func (d *btrfs) getSubVolumeReceivedUUID(vol Volume) (string, error) {
@@ -521,6 +532,7 @@ func (d *btrfs) getSubVolumeReceivedUUID(vol Volume) (string, error) {
 // Note: This is used by both migration and backup subsystems so do not modify without considering both!
 type BTRFSMetaDataHeader struct {
 	Subvolumes []BTRFSSubVolume `json:"subvolumes" yaml:"subvolumes"` // Sub volumes inside the volume (including the top level ones).
+	Held       []string         `json:"held" yaml:"held,omitempty"`   // Snapshots a refresh target already holds, reported back to the source.
 }
 
 // validate ensures every subvolume path stays within the volume once joined to its mount path.
@@ -534,6 +546,36 @@ func (h *BTRFSMetaDataHeader) validate() error {
 	}
 
 	return nil
+}
+
+// subvolumePath returns the location of a subvolume within a volume, refusing symlinks leading outside of it.
+func (d *btrfs) subvolumePath(volPath string, subVolPath string) (string, error) {
+	rel := strings.TrimPrefix(filepath.Clean(subVolPath), string(filepath.Separator))
+	if rel == "" || rel == "." {
+		return volPath, nil
+	}
+
+	root, err := os.OpenRoot(volPath)
+	if err != nil {
+		return "", err
+	}
+
+	defer func() { _ = root.Close() }()
+
+	parent, err := root.Open(filepath.Dir(rel))
+	if err != nil {
+		return "", fmt.Errorf("Invalid subvolume path %q: %w", subVolPath, err)
+	}
+
+	defer func() { _ = parent.Close() }()
+
+	// Get the symlink-free path of the parent directory.
+	parentPath, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", parent.Fd()))
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(parentPath, filepath.Base(rel)), nil
 }
 
 // restorationHeader scans the volume and any specified snapshots, returning a header containing subvolume metadata
@@ -583,7 +625,7 @@ func (d *btrfs) loadOptimizedBackupHeader(r io.ReadSeeker, mountPath string, bas
 	header := BTRFSMetaDataHeader{}
 
 	// Extract.
-	tr, cancelFunc, err := backup.TarReader(r, d.state.OS, mountPath)
+	tr, cancelFunc, err := backup.TarReader(r, d.state.OS, mountPath, -1)
 	if err != nil {
 		return nil, err
 	}

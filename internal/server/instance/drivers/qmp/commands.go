@@ -1164,7 +1164,14 @@ func (m *Monitor) AddSecret(id string, secret string) error {
 		"format":   "base64",
 	}
 
-	err := m.Run("object-add", &args, nil)
+	// Keep the secret out of the QMP log, which is served to instance viewers.
+	reqID := m.IncreaseID()
+	request, err := json.Marshal(qmpCommand{ID: reqID, Execute: "object-add", Arguments: &args})
+	if err != nil {
+		return err
+	}
+
+	err = m.RunJSON(request, nil, false, reqID)
 	if err != nil && !strings.Contains(err.Error(), "attempt to add duplicate property") {
 		return fmt.Errorf("Failed adding object: %w", err)
 	}
@@ -1198,14 +1205,6 @@ func (m *Monitor) SEVCapabilities() (AMDSEVCapabilities, error) {
 
 // NBDServerStart starts internal NBD server and returns a connection to it.
 func (m *Monitor) NBDServerStart(listenPath string, maxConnections int) (net.Conn, error) {
-	var args struct {
-		Addr struct {
-			Data map[string]any `json:"data"`
-			Type string         `json:"type"`
-		} `json:"addr"`
-		MaxConnections int `json:"max-connections"`
-	}
-
 	// QEMU may have dropped privileges, bind the socket ourselves and pass the FD.
 	err := os.Remove(listenPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1232,14 +1231,7 @@ func (m *Monitor) NBDServerStart(listenPath string, maxConnections int) (net.Con
 		return nil, fmt.Errorf("Failed sending listener file descriptor: %w", err)
 	}
 
-	args.Addr.Type = "fd"
-	args.Addr.Data = map[string]any{
-		"str": listenPath,
-	}
-
-	args.MaxConnections = maxConnections
-
-	err = m.Run("nbd-server-start", args, nil)
+	err = m.nbdServerStart(listenPath, maxConnections)
 	if err != nil {
 		return nil, err
 	}
@@ -1255,26 +1247,30 @@ func (m *Monitor) NBDServerStart(listenPath string, maxConnections int) (net.Con
 
 // NBDUnixServerStart starts an internal NBD server listening on the specified Unix socket.
 func (m *Monitor) NBDUnixServerStart(path string) error {
-	var args struct {
-		Addr struct {
-			Data struct {
-				Str string `json:"str"`
-			} `json:"data"`
-			Type string `json:"type"`
-		} `json:"addr"`
-		MaxConnections int `json:"max-connections"`
-	}
+	return m.nbdServerStart(path, 1)
+}
 
-	args.Addr.Type = "fd"
-	args.Addr.Data.Str = path
-	args.MaxConnections = 1
+// nbdServerStart starts the internal NBD server on a previously sent file descriptor.
+// Clients connect before the exports are ready, so QEMU's 10s handshake limit is turned off.
+func (m *Monitor) nbdServerStart(fdName string, maxConnections int) error {
+	args := map[string]any{
+		"addr": map[string]any{
+			"type": "fd",
+			"data": map[string]any{"str": fdName},
+		},
+		"max-connections":       maxConnections,
+		"handshake-max-seconds": 0,
+	}
 
 	err := m.Run("nbd-server-start", args, nil)
-	if err != nil {
-		return err
+	if err != nil && strings.Contains(err.Error(), "handshake-max-seconds") {
+		// QEMU versions before 9.2 have no handshake limit.
+		delete(args, "handshake-max-seconds")
+
+		err = m.Run("nbd-server-start", args, nil)
 	}
 
-	return nil
+	return err
 }
 
 // NBDServerStop stops the internal NBD server.
@@ -1485,6 +1481,44 @@ func (m *Monitor) BlockNodeSize(nodeName string) (int64, error) {
 	return 0, fmt.Errorf("Block node %q not found", nodeName)
 }
 
+// BlockNodeFile describes the file behind a block node.
+type BlockNodeFile struct {
+	VirtualSize int64
+	ClusterSize int64
+	ExtendedL2  bool
+}
+
+// GetBlockNodeFile returns the file details of the given block node.
+func (m *Monitor) GetBlockNodeFile(nodeName string) (*BlockNodeFile, error) {
+	var resp struct {
+		Return []struct {
+			NodeName string `json:"node-name"`
+			Image    struct {
+				VirtualSize    int64 `json:"virtual-size"`
+				ClusterSize    int64 `json:"cluster-size"`
+				FormatSpecific struct {
+					Data struct {
+						ExtendedL2 bool `json:"extended-l2"`
+					} `json:"data"`
+				} `json:"format-specific"`
+			} `json:"image"`
+		} `json:"return"`
+	}
+
+	err := m.Run("query-named-block-nodes", nil, &resp)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, node := range resp.Return {
+		if node.NodeName == nodeName {
+			return &BlockNodeFile{VirtualSize: node.Image.VirtualSize, ClusterSize: node.Image.ClusterSize, ExtendedL2: node.Image.FormatSpecific.Data.ExtendedL2}, nil
+		}
+	}
+
+	return nil, fmt.Errorf("Block node %q not found", nodeName)
+}
+
 // BlockNodeDirtyBitmaps returns the dirty bitmaps of the given block node.
 func (m *Monitor) BlockNodeDirtyBitmaps(nodeName string) ([]BlockDirtyInfo, error) {
 	var resp struct {
@@ -1610,6 +1644,9 @@ func (m *Monitor) blockJobDismiss(jobID string) error {
 func (m *Monitor) blockJobWait(jobID string, waitReady bool, exitOnNotFound bool) (bool, error) {
 	queryDeadline := time.Now().Add(2 * time.Minute)
 
+	// Poll quickly at first, as most jobs settle within milliseconds, then back off to once a second.
+	interval := 10 * time.Millisecond
+
 	for {
 		var resp struct {
 			Return []struct {
@@ -1669,7 +1706,8 @@ func (m *Monitor) blockJobWait(jobID string, waitReady bool, exitOnNotFound bool
 			return true, nil
 		}
 
-		time.Sleep(1 * time.Second)
+		time.Sleep(interval)
+		interval = min(interval*2, time.Second)
 	}
 }
 
@@ -1961,7 +1999,8 @@ func (m *Monitor) RingbufRead(device string) (string, error) {
 
 	var sb strings.Builder
 
-	for {
+	// Stop after a ring buffer's worth, the guest can refill it faster than it's drained.
+	for sb.Len() < ConsoleRingbufSize {
 		err := m.Run("ringbuf-read", args, &readResp)
 		if err != nil {
 			// The device may have been swapped to a socket since the check above, return what was read.
@@ -2038,7 +2077,7 @@ func (m *Monitor) ChardevChange(device string, info ChardevChangeInfo) error {
 
 		args.ID = device
 		args.Backend.Type = info.Type
-		args.Backend.Data.Size = 1048576
+		args.Backend.Data.Size = ConsoleRingbufSize
 
 		return m.Run("chardev-change", args, nil)
 	}

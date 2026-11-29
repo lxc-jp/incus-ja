@@ -390,6 +390,15 @@ func (d *nicBridged) validateConfig(instConf instance.ConfigReader, partialValid
 		//  shortdesc: The VLAN ID to use for non-tagged traffic (can be none to remove port from default VLAN)
 		"vlan",
 
+		// gendoc:generate(entity=devices, group=nic_bridged, key=vlan.ingress)
+		// Used for private VLANs where the instance sends on the secondary VLAN (`vlan`) and gets its return traffic on the ingress VLAN.
+		// Only supported on native Linux bridges.
+		// ---
+		//  type: integer
+		//  managed: no
+		//  shortdesc: The ingress VLAN ID to also receive non-tagged traffic from (requires `vlan` and `security.mac_filtering`)
+		"vlan.ingress",
+
 		// gendoc:generate(entity=devices, group=nic_bridged, key=io.bus)
 		//
 		// ---
@@ -510,6 +519,8 @@ func (d *nicBridged) validateConfig(instConf instance.ConfigReader, partialValid
 			if slices.Contains(networkVLANList, 0) {
 				return errors.New("VLAN tagged ID 0 is not allowed for native Linux bridges")
 			}
+		} else if d.config["vlan.ingress"] != "" {
+			return errors.New("Ingress VLAN is only supported on native Linux bridges")
 		}
 
 		return nil
@@ -535,6 +546,12 @@ func (d *nicBridged) validateConfig(instConf instance.ConfigReader, partialValid
 
 		// Validate NIC settings with managed network.
 		err = checkWithManagedNetwork(d.network)
+		if err != nil {
+			return err
+		}
+
+		// Host-side routes are restricted to the project's allowed subnets.
+		err = nicCheckRestrictedRoutes(instConf.Project(), d.config, d.config["network"])
 		if err != nil {
 			return err
 		}
@@ -609,7 +626,7 @@ func (d *nicBridged) validateConfig(instConf instance.ConfigReader, partialValid
 		}
 
 		// The NIC's network may be a non-default project, so lookup project and get network's project name.
-		networkProjectName, _, err := project.NetworkProject(d.state.DB.Cluster, instConf.Project().Name)
+		networkProjectName, _, err := project.NetworkProjectForName(d.state.DB.Cluster, instConf.Project().Name, d.config["network"])
 		if err != nil {
 			return fmt.Errorf("Failed loading network project name: %w", err)
 		}
@@ -643,6 +660,46 @@ func (d *nicBridged) validateConfig(instConf instance.ConfigReader, partialValid
 		}
 
 		return validate.IsNetworkVLAN(value)
+	}
+
+	// Add bridge specific vlan.ingress validation.
+	rules["vlan.ingress"] = func(value string) error {
+		if value == "" {
+			return nil
+		}
+
+		err := validate.IsNetworkVLAN(value)
+		if err != nil {
+			return err
+		}
+
+		if value == "0" {
+			return errors.New("Ingress VLAN ID 0 is not allowed")
+		}
+
+		if util.IsNoneOrEmpty(d.config["vlan"]) {
+			return errors.New("Ingress VLAN requires an untagged VLAN ID")
+		}
+
+		if value == d.config["vlan"] {
+			return fmt.Errorf("Ingress VLAN ID %q cannot be the same as untagged VLAN ID", value)
+		}
+
+		// Invalid tagged lists are reported by the vlan.tagged validation.
+		networkVLANList, err := networkVLANListExpand(util.SplitNTrimSpace(d.config["vlan.tagged"], ",", -1, true))
+		if err == nil {
+			vlanID, _ := strconv.Atoi(value)
+			if slices.Contains(networkVLANList, vlanID) {
+				return fmt.Errorf("Ingress VLAN ID %q cannot also be a tagged VLAN ID", value)
+			}
+		}
+
+		// The ingress VLAN relies on a static forwarding entry for the NIC's MAC address.
+		if !util.IsTrue(d.config["security.mac_filtering"]) {
+			return errors.New("Ingress VLAN requires security.mac_filtering")
+		}
+
+		return nil
 	}
 
 	// Add bridge specific vlan.tagged validation.
@@ -788,6 +845,27 @@ func (d *nicBridged) checkAddressConflict() error {
 			return nil
 		}
 
+		// Our own instance may be mid-update, so check its pending devices rather than the database record.
+		if sameLogicalInstance {
+			nicConfig = d.inst.ExpandedDevices()[nicName]
+			if !network.DeviceUsesNetwork(networkName, "bridge", nicConfig) {
+				return nil
+			}
+		}
+
+		// Another project's instance only holds its addresses while running, so a stopped one
+		// can't be used to block instances outside of its project.
+		if inst.Project != d.inst.Project().Name {
+			otherInst, err := instance.LoadByProjectAndName(d.state, inst.Project, inst.Name)
+			if err != nil {
+				return err
+			}
+
+			if !otherInst.IsRunning() {
+				return nil
+			}
+		}
+
 		// Skip NICs connected to other VLANs (not perfect though as one NIC could
 		// explicitly specify the default untagged VLAN and these would be connected to
 		// same L2 even though the values are different, and there is a different default
@@ -919,7 +997,7 @@ func (d *nicBridged) Start() (*deviceConfig.RunConfig, error) {
 			return nil, err
 		}
 
-		peerName, mtu, err = networkCreateVethPair(saveData["host_name"], d.config)
+		peerName, mtu, err = networkCreateVethPair(saveData["host_name"], nil, d.config)
 	} else if d.inst.Type() == instancetype.VM {
 		err = d.generateAndPersistHostName(saveData, "tap")
 		if err != nil {
@@ -927,7 +1005,7 @@ func (d *nicBridged) Start() (*deviceConfig.RunConfig, error) {
 		}
 
 		peerName = saveData["host_name"] // VMs use the host_name to link to the TAP FD.
-		mtu, err = networkCreateTap(saveData["host_name"], d.config)
+		mtu, err = networkCreateTap(saveData["host_name"], nil, d.config)
 	}
 
 	if err != nil {
@@ -1656,7 +1734,7 @@ func (d *nicBridged) setFilters(m deviceConfig.Device) (err error) {
 	if config["security.acls"] != "" {
 		aclNames = util.SplitNTrimSpace(config["security.acls"], ",", -1, false)
 
-		networkProjectName, _, err := project.NetworkProject(d.state.DB.Cluster, d.inst.Project().Name)
+		networkProjectName, _, err := project.NetworkProjectForName(d.state.DB.Cluster, d.inst.Project().Name, config["network"])
 		if err != nil {
 			return err
 		}
@@ -2048,6 +2126,25 @@ func (d *nicBridged) setupNativeBridgePortVLANs(hostName string) error {
 		}
 	}
 
+	// Deliver the ingress VLAN untagged to the port.
+	if d.config["vlan.ingress"] != "" {
+		err := link.BridgeVLANAdd(d.config["vlan.ingress"], false, true, false)
+		if err != nil {
+			return err
+		}
+
+		hwaddr, err := net.ParseMAC(d.config["hwaddr"])
+		if err != nil {
+			return fmt.Errorf("Failed parsing MAC address %q: %w", d.config["hwaddr"], err)
+		}
+
+		// The MAC is only learned on the untagged VLAN, a static entry avoids flooding the ingress VLAN.
+		err = link.BridgeFDBAdd(hwaddr, d.config["vlan.ingress"])
+		if err != nil {
+			return fmt.Errorf("Failed adding ingress VLAN forwarding entry: %w", err)
+		}
+	}
+
 	// Add any tagged VLAN memberships.
 	if d.config["vlan.tagged"] != "" {
 		networkVLANList, err := networkVLANListExpand(util.SplitNTrimSpace(d.config["vlan.tagged"], ",", -1, true))
@@ -2073,6 +2170,10 @@ func (d *nicBridged) setupNativeBridgePortVLANs(hostName string) error {
 
 // setupOVSBridgePortVLANs configures the bridge port with the specified VLAN settings on the openvswitch bridge.
 func (d *nicBridged) setupOVSBridgePortVLANs(hostName string) error {
+	if d.config["vlan.ingress"] != "" {
+		return errors.New("Ingress VLAN is only supported on native Linux bridges")
+	}
+
 	vswitch, err := d.state.OVS()
 	if err != nil {
 		return fmt.Errorf("Failed to connect to OVS: %w", err)

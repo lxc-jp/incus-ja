@@ -54,7 +54,7 @@ OVN ネットワークをセットアップする基本的な手順について�
 (network-ovn-child)=
 ## 子ネットワーク
 
-OVNネットワークでは同じプロジェクト内の別のOVNネットワークを指す`parent`を指定して作成できます。
+OVNネットワークでは同じプロジェクト内の別のOVNネットワークか、または{config:option}`project-restricted:restricted.networks.access`でプロジェクトに共有されたデフォルトプロジェクトのOVNネットワークを指す`parent`を指定して作成できます。
 自身で論理ルーターを作成する代わりに、子は自身の論理スイッチとサブネットを親の論理ルーターに取り付けます。
 
     incus network create net1 --type=ovn network=UPLINK ipv4.address=192.0.2.1/24
