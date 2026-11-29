@@ -47,3 +47,4 @@ Incus には Simple streams 形式を使ってファイルシステムツリー�
 このファイルシステムツリーは有効な証明書を持つ HTTPS をサポートする通常のウェブサーバー上に配置する必要があります。
 
 Incus メタデータ tarball が付属しないイメージをインポートする際には、`incus-simplestreams generate-metadata` コマンドを使うといくつかの質問を元に基本的なメタデータの tarball を生成できます。
+これらのフィールドと、`requirements.cdrom_agent`のような追加のプロパティーは代わりに`--option key=value`で渡すことができます。

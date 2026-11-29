@@ -59,3 +59,11 @@ Incus はリモートサーバーからのイメージを自動的に最新に�
     :start-after: <!-- config group image-requirements start -->
     :end-before: <!-- config group image-requirements end -->
 ```
+
+ストレージプール上でキャッシュされたイメージボリュームを{ref}`storage-optimized-image-storage`で作成する際、以下のプロパティーがIncusで使用されます：
+
+% Include content from [config_options.txt](config_options.txt)
+```{include} config_options.txt
+    :start-after: <!-- config group image-volume start -->
+    :end-before: <!-- config group image-volume end -->
+```

@@ -21,6 +21,7 @@ backends
 backported
 Backports
 balancer
+BARs
 balancers
 benchmarking
 BFD
@@ -171,6 +172,7 @@ LRU
 LTS
 LV
 LVM
+LVM's
 LXC
 LXCFS
 LXC's
@@ -271,6 +273,7 @@ README
 reconfiguring
 representor
 requestor
+resizable
 resolvers
 RESTful
 RHEL
@@ -353,6 +356,7 @@ UFW
 UI
 UID
 UIDs
+UKI
 uncomment
 unconfigured
 unevictable
@@ -361,6 +365,7 @@ unmanaged
 unmount
 unmounting
 untagged
+untrusted
 uplink
 uptime
 URI

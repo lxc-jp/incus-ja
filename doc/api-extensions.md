@@ -3443,3 +3443,61 @@ NICとディスクデバイスで`boot.priority`を`skip`に設定できるよ�
 ## `nic_sriov_migration_native`
 
 `sriov`ネットワークとNICに`variant`設定キーを追加します。使用するVFIOドライバーを設定できます（設定なしだと汎用の`vfio-pci`ドライバー、`mlx5`だと`mlx5_vfio_pci`）。これによりSR-IOV NICのネイティブなVFIOライブマイグレーションが可能になります。
+
+## `pci_rebar`
+
+仮想マシンの`pci`と`gpu`（物理）デバイスにPCIeのリサイズ可能なBARのサポートを追加します。
+
+`rebar.<N>.size`設定キーはホストのBAR `N`のサイズをVMに渡す前に設定し、インスタンスが停止したら元のサイズに戻します。
+
+## `image_volume_size_hint`
+
+イメージに`volume.size_hint`プロパティーを追加します。ブロックベースのストレージプール上のコンテナイメージのキャッシュイメージのサイズがプールの`volume.size`より小さい場合にサイズを設定します。
+
+## `network_allocations_project`
+
+ネットワーク割り当てのAPIレスポンスに`project`フィールドを追加します。ネットワークのプロジェクトを保持します。
+
+## `storage_lvm_snapshot_chunk_size`
+
+`lvm.snapshots.chunk_size`ボリューム設定キー（とプールのデフォルト値`volume.lvm.snapshots.chunk_size`）を追加します。これはthinプールを使わないLVMプール上のスナップショットのcopy-on-writeチャンクサイズを設定します。
+
+## `nic_bridged_vlan_ingress`
+
+`bridged` NIC、`physical` NIC、親がブリッジである`physical`ネットワークに`vlan.ingress`オプションを追加します。これはタグなしVLANの戻りトラフィックが別のイングレスVLANになるようなプライベートVLANで使用されます。
+
+## `network_dns_domain_none`
+
+`bridge`と`ovn`ネットワークの`dns.domain`と`dns.search`オプションで`none`という値を使えるようにします。これはドメインやサーチリストがインスタンスに公告されるのを止めます。
+
+## `events_target`
+
+`GET /1.0/events`に`target`クエリーパラメータを追加します。指定したクラスタメンバーのイベントストリームを取得します。
+
+## `network_ovn_parent_shared`
+
+OVNネットワークの`parent`に`restricted.networks.access`でネットワークのプロジェクトに共有されるデフォルトプロジェクトのネットワークを設定できるようになりました。
+
+## `instance_migration_keep_paused`
+
+別のサーバーへのライブマイグレーションの際に`POST /1.0/instances/{name}`に`keep_paused`フィールドを追加します。
+設定されると、ターゲットがインスタンスを実行したら、レジュームするのではなく停止したままになります。
+
+その後`incus move`がそうするようにインスタンスを削除するか、あるいは他の停止したインスタンスと同様にレジュームすることができます。
+## `nic_routed_acls`
+
+`routed` NICに`security.acls`、`security.acls.default.ingress.action`、`security.acls.default.egress.action`、`security.acls.default.ingress.logged`、`security.acls.default.egress.logged`設定キーを追加し、ネットワークACLのサポートを追加します。ACLはインスタンスの実効ネットワークプロジェクトから取得し、NICのホスト側で`nftables`により適用されます。
+
+## `kernel_boot`
+
+VMの設定ボリュームのrootに`kernel.uki`か`kernel.img`のファイルがある場合に、インスタンスがQEMUのDirect Linux Boot機能により起動するようになります。
+`kernel.uki`ではUKIがUEFIファームウェアーにより起動されますので、`security.secureboot`を無効にしていない場合はファームウェアーの信頼キーで署名されている必要があります。
+`kernel.img`ではUEFIは無効です。`kernel.img`の隣に配置した`initrd.img`ファイル`initrd`として使用され、`kernel.cmdline`の中身がカーネルのコマンドラインとして使用されます。
+両方とも、`boot.kernel.cmdline`設定キーがカーネルのコマンドラインを上書きします。
+## `storage_volume_backup_import`
+
+`POST /1.0/storage-pools/{poolName}/volumes/custom`に`backup`ソースタイプを追加します。指定するとカスタムボリュームのバックアップをサーバーがダウンロードしインポートします。
+バックアップのソースは`source.backup`で指定し、`type`を`url`に設定し、`url`を取得するHTTPかHTTPSのURLに設定します。
+これは`incus storage volume import-url`として公開されます。
+
+この拡張は`restricted.backups.servers`プロジェクトオプションも追加します。これで制限されたプロジェクトがバックアップをインポートできるサーバーの一覧を設定できます。

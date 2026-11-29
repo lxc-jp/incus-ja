@@ -2,7 +2,7 @@
 # ネットワーク ACL を設定するには
 
 ```{note}
-ネットワーク ACL は {ref}`OVN NIC タイプ <nic-ovn>`、{ref}`network-ovn` と {ref}`network-bridge`（いくつか制限あり、{ref}`network-acls-bridge-limitations` 参照）で利用できます。
+ネットワーク ACL は {ref}`OVN NIC タイプ <nic-ovn>`、{ref}`network-ovn`、{ref}`network-bridge`（いくつか制限あり、{ref}`network-acls-bridge-limitations` 参照）、{ref}`routed NIC タイプ <nic-routed>`（{ref}`network-acls-routed-limitations`参照）で利用できます。
 ```
 
 ネットワーク {abbr}`ACL (Access Control Lists; アクセス制御リスト)` は同じネットワークに接続された異なるインスタンス間のネットワークアクセスや、他のネットワークとのアクセスを制御するトラフィクルールを定義します。
@@ -235,3 +235,16 @@ incus config device set <instance_name> <device_name> security.acls.default.ingr
 - {ref}`ACL グループとネットワークセレクタ <network-acls-selectors>` はサポートされません。
 - `nftables`ファイアウォールドライバーを使う場合、NICデバイスにACLを適用しインスタンス間のトラフィックを制御できます。この場合は`reject` ACLルールはイングレスのトラフィックに適用され、`nftables`の制限に対処するため`drop`に変換されます。
 - ベースラインのネットワークサービスルールが（対応する INPUT/OUTPUT チェイン内の） ACL ルールの前に適用されます。これは一旦 ACL チェインに入ってしまうと INPUT/OUTPUT と FORWARD トラフィックを区別できないからです。このため ACL ルールはベースラインのサービスルールをブロックするのには使えません。
+
+(network-acls-routed-limitations)=
+## routed NICの制限
+
+routed NICはネットワークをもたないため、NIC（またはプロファイル）に設定されたACLはインスタンスの実際のネットワークプロジェクトに設定されます。
+ルールはNICのホスト側に`nftables`で適用され、NIC経由でルーティングされるトラフィックに加えてホストへとホストからのトラフィックもカバーします。
+routed NICでネットワークをACLを使う場合は、以下の制限にご注意ください：
+
+- {ref}`ACLグループとネットワークセレクター <network-acls-selectors>`はサポートされません。
+- ネイバーディスカバリー、マルチキャストリスナーレポート、インスタンスとNICのホスト側の間のICMPエラーメッセージは常に許可され、リンクは動き続けます。
+  ゲートウェイ（`169.254.0.1`か`fe80::1`）へのpingは他のトラフィック同様エグレスルールが必要です。
+- `reject`ルールはイングレスのトラフィックに適用され、イングレスのデフォルトアクショｎは`reject`で、代わりにトラフィックをドロップします。
+- `allow-stateless`はサポートされません。

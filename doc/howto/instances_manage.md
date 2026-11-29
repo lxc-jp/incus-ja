@@ -191,7 +191,7 @@ API 呼び出しの戻り値には操作 ID が含まれます。これを使っ
 インスタンスを別のイメージで再構築するには、インスタンスの `rebuild` エンドポイントに POST リクエストを送ります。
 たとえば:
 
-    incus query --request POST /1.0/instances/<instance_name>/rebuild --data '{"source": {"alias":"<image_alias>","server":"<server_URL>", protocol:"simplestreams"}}'
+    incus query --request POST /1.0/instances/<instance_name>/rebuild --data '{"source": {"alias":"<image_alias>","server":"<server_URL>","protocol":"simplestreams"}}'
 
 空のルートディスクでインスタンスを再構築するには、 source の type を `none` にします:
 

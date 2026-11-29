@@ -433,8 +433,8 @@ cd incus
 Incus のリリース tarball は完全な依存ツリーと`libraft`と Incus データベースのセットアップに使用する`libcowsql`のローカルコピーをバンドルしています。
 
 ```bash
-tar zxvf incus-6.0.0.tar.gz
-cd incus-6.0.0
+tar zxvf incus-7.0.0.tar.gz
+cd incus-7.0.0
 ```
 
 これでリリース tarball を展開し、ソースツリー内に移動します。

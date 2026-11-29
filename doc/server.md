@@ -11,6 +11,7 @@
 パフォーマンスチューニング <explanation/performance_tuning>
 ベンチマーク <howto/benchmark_performance>
 メトリクス監視 <metrics>
+systemdへローカルヘルスを報告 <systemd_report>
 インスタンスの復旧 <howto/disaster_recovery>
 データベース </database>
 /architectures

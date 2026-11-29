@@ -20,8 +20,8 @@ Incus では次のデバイスタイプが使えます:
 | 4                   | [`unix-block`](devices-unix-block)     | コンテナ     | Unix ブロックデバイス              |
 | 5                   | [`usb`](devices-usb)                   | -            | USB デバイス                       |
 | 6                   | [`gpu`](devices-gpu)                   | -            | GPU デバイス                       |
-| 7                   | [`infiniband`](devices-infiniband)     | コンテナ     | インフィニバンドデバイス           |
-| 8                   | [`proxy`](devices-proxy)               | コンテナ     | プロキシデバイス                   |
+| 7                   | [`infiniband`](devices-infiniband)     | -            | インフィニバンドデバイス           |
+| 8                   | [`proxy`](devices-proxy)               | -            | プロキシデバイス                   |
 | 9                   | [`unix-hotplug`](devices-unix-hotplug) | コンテナ     | Unix ホットプラグデバイス          |
 | 10                  | [`tpm`](devices-tpm)                   | -            | TPM デバイス                       |
 | 11                  | [`pci`](devices-pci)                   | 仮想マシン   | PCI デバイス                       |

@@ -101,20 +101,25 @@ incus cat u1 /etc/hosts
 
 ## ビルトインの`shell`エイリアス
 
-Incusは`shell`というビルトインのコマンドエイリアスがあります。このエイリアスは[`incus exec`](incus_exec.md)コマンドをベースにしており、`exec @ARGS@ -- su -l`を実行します。
+Incusは`shell`というビルトインのコマンドエイリアスがあります。このエイリアスは[`incus exec`](incus_exec.md)コマンドをベースにしており、`exec @ARGS@ -- @LOGIN@`を実行します。
 
 ```
 $ incus alias list
-┌───────┬──────────────────────┐
-│ ALIAS │        TARGET        │
-├───────┼──────────────────────┤
-│ shell │ exec @ARGS@ -- su -l │
-└───────┴──────────────────────┘
+┌───────┬────────────────────────┐
+│ ALIAS │         TARGET         │
+├───────┼────────────────────────┤
+│ shell │ exec @ARGS@ -- @LOGIN@ │
+└───────┴────────────────────────┘
 ```
 
-`incus shell myinstance`を実行すると、このコマンドは`incus exec myinstance -- su -l`に展開されます。
+`@LOGIN@`という特殊な文字列は`incus exec`がエイリアスで実行される際に処理されます。
+インスタンスのオペレーティングシステムに適したログインシェルを表します。Linuxインスタンスでは`su -l`でWindows仮想マシンでは`cmd.exe`です（`image.os`設定キーで検出されます）。
+これはあなた自身のエイリアスでも使えます。例えば`incus alias add login "exec @ARGS@ -- @LOGIN@"`のように。
 
-`--`は`-l`のようなパラメータを処理しないように指示するIncusのコマンドラインの約束事です。`--`がないと、展開された`incus exec mycontainer su -l`というコマンドはIncusコマンドクライアントが`-l`をパースしようとするため失敗します。この特定のケースでは`incus shell`に`-l`というパラメータはないため失敗します。
+`incus shell myinstance`を実行すると、このコマンドは`incus exec myinstance -- @LOGIN@`に展開され、Linuxインスタンス内で`su -l`を実行します。
+
+`--`はIncusのコマンドラインクライアントが以降の引数を処理するのをやめることを指示するコマンドラインの記法です。
+それ以降のすべては、`-l`のようにフラグに見える場合であっても、変更せずにそのままインスタンスに渡されます。
 
 `su -l`コマンドは`su -`や`su --login`と同義です。
 ログインシェルを`root`ユーザーでインスタンス内に起動します。

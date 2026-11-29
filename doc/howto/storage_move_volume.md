@@ -71,3 +71,7 @@
 次に以下のコマンドでインスタンスを別のプールに移動します:
 
     incus move <instance_name> --storage <target_pool_name>
+
+クラスター内で、稼働中の仮想マシンは別のストレージプールに起動できますが、それは他のクラスターメンバーへの{ref}`ライブマイグレーション <live-migration-vms>`の一部としてだけです：
+
+    incus move <instance_name> --target <target_member_name> --storage <target_pool_name>
