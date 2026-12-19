@@ -90,7 +90,10 @@ profile "{{ .name }}" flags=(attach_disconnected,mediate_deleted) {
   {{ .path }}/** rwk,
   {{ .imageMetadataPath }}/** rwk,
   {{ .devicesPath }}/** rwk,
-  /tmp/incus_screenshot_{{ .id }} rwk,
+{{- if .customVolumesPath }}
+  {{ .customVolumesPath }}/** rwk,
+{{- end }}
+  {{ .runDir }}/screenshot_{{ .id }}_* rwk,
 
   # Needed for the fork sub-commands
   {{ .exePath }} mr,

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"sync"
+	"time"
 
 	"github.com/lxc/incus/v7/internal/server/operations"
 	"github.com/lxc/incus/v7/internal/server/project"
@@ -64,6 +66,18 @@ type InstanceOperation struct {
 	reusable          bool
 	instanceInitiated bool
 	op                *operations.Operation
+	createdAt         time.Time
+}
+
+// Info describes a held instance operation lock.
+type Info struct {
+	Project           string    `json:"project"`
+	Instance          string    `json:"instance"`
+	Action            Action    `json:"action"`
+	Reusable          bool      `json:"reusable"`
+	InstanceInitiated bool      `json:"instance_initiated"`
+	Operation         string    `json:"operation"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 // Create creates a new operation lock for an Instance if one does not already exist and returns it.
@@ -98,6 +112,7 @@ func Create(projectName string, instanceName string, apiOp *operations.Operation
 	op.reusable = createReusuable
 	op.chanDone = make(chan struct{})
 	op.op = apiOp
+	op.createdAt = time.Now()
 
 	instanceOperations[opKey] = op
 	logger.Debug("Instance operation lock created", logger.Ctx{"project": op.projectName, "instance": op.instanceName, "action": op.action, "reusable": op.reusable})
@@ -120,6 +135,16 @@ func Create(projectName string, instanceName string, apiOp *operations.Operation
 // Returns ErrWaitedForMatching if it waited for a matching operation to finish and it's finished successfully and
 // so didn't return create a new operation.
 func CreateWaitGet(projectName string, instanceName string, apiOp *operations.Operation, action Action, inheritableActions []Action, createReusuable bool, reuseExisting bool) (*InstanceOperation, error) {
+	return createWaitGet(projectName, instanceName, apiOp, action, inheritableActions, false, createReusuable, reuseExisting)
+}
+
+// CreateWaitGetOwn is CreateWaitGet but only inherits an operation created for the same API operation.
+func CreateWaitGetOwn(projectName string, instanceName string, apiOp *operations.Operation, action Action, inheritableActions []Action, createReusuable bool, reuseExisting bool) (*InstanceOperation, error) {
+	return createWaitGet(projectName, instanceName, apiOp, action, inheritableActions, true, createReusuable, reuseExisting)
+}
+
+// createWaitGet is the implementation of CreateWaitGet and CreateWaitGetOwn.
+func createWaitGet(projectName string, instanceName string, apiOp *operations.Operation, action Action, inheritableActions []Action, inheritOwnOnly bool, createReusuable bool, reuseExisting bool) (*InstanceOperation, error) {
 	op := Get(projectName, instanceName)
 
 	// No existing operation, call create.
@@ -141,9 +166,12 @@ func CreateWaitGet(projectName string, instanceName string, apiOp *operations.Op
 		return nil, ErrNonReusuableSucceeded
 	}
 
+	// Without an API operation, the caller can't be told apart from another request.
+	ownOp := apiOp != nil && op.op == apiOp
+
 	// Operation action matches one the inheritable actions, return the operation.
 	// Locks taken by the instance itself (stop hook) are never shared with other requests.
-	if op.ActionMatch(inheritableActions...) && !op.GetInstanceInitiated() {
+	if op.ActionMatch(inheritableActions...) && !op.GetInstanceInitiated() && (ownOp || !inheritOwnOnly) {
 		logger.Debug("Instance operation lock inherited", logger.Ctx{"project": op.projectName, "instance": op.instanceName, "action": op.action, "reusable": op.reusable, "inheritedByAction": action})
 
 		return op, nil
@@ -163,6 +191,40 @@ func Get(projectName string, instanceName string) *InstanceOperation {
 	opKey := project.Instance(projectName, instanceName)
 
 	return instanceOperations[opKey]
+}
+
+// List returns the currently held instance operation locks, sorted by project and instance.
+func List() []Info {
+	instanceOperationsLock.Lock()
+	defer instanceOperationsLock.Unlock()
+
+	infos := make([]Info, 0, len(instanceOperations))
+	for _, op := range instanceOperations {
+		info := Info{
+			Project:           op.projectName,
+			Instance:          op.instanceName,
+			Action:            op.action,
+			Reusable:          op.reusable,
+			InstanceInitiated: op.instanceInitiated,
+			CreatedAt:         op.createdAt,
+		}
+
+		if op.op != nil {
+			info.Operation = op.op.ID()
+		}
+
+		infos = append(infos, info)
+	}
+
+	sort.Slice(infos, func(i, j int) bool {
+		if infos[i].Project != infos[j].Project {
+			return infos[i].Project < infos[j].Project
+		}
+
+		return infos[i].Instance < infos[j].Instance
+	})
+
+	return infos
 }
 
 // Action returns operation's action.

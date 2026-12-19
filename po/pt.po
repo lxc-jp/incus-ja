@@ -7,18 +7,18 @@ msgid ""
 msgstr ""
 "Project-Id-Version: incus\n"
 "Report-Msgid-Bugs-To: lxc-devel@lists.linuxcontainers.org\n"
-"POT-Creation-Date: 2026-11-26 17:53-0500\n"
-"PO-Revision-Date: 2026-11-27 08:26+0000\n"
+"POT-Creation-Date: 2026-12-18 08:29-0500\n"
+"PO-Revision-Date: 2026-12-18 09:10+0000\n"
 "Last-Translator: Américo Monteiro <a-"
 "monteiro@users.noreply.hosted.weblate.org>\n"
-"Language-Team: Portuguese <https://hosted.weblate.org/projects/incus/cli/pt/>"
-"\n"
+"Language-Team: Portuguese <https://hosted.weblate.org/projects/incus/cli/pt/"
+">\n"
 "Language: pt\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n > 1;\n"
-"X-Generator: Weblate 2026.12.dev0\n"
+"X-Generator: Weblate 2027.1.0.dev0\n"
 
 #: cmd/incus/info.go:459
 msgid "  Chassis:"
@@ -111,7 +111,7 @@ msgstr ""
 "### config:\n"
 "###   size: \"61203283968\""
 
-#: cmd/incus/low_level.go:494
+#: cmd/incus/low_level.go:455
 msgid ""
 "### This is a YAML representation of the UEFI variable.\n"
 "### Any line starting with a '# will be ignored."
@@ -139,7 +139,7 @@ msgstr ""
 "###Isto é uma representação YAML do grupo de agrupamento.\n"
 "### Qualquer linha começada com '# será ignorada."
 
-#: cmd/incus/cluster.go:796
+#: cmd/incus/cluster.go:797
 msgid ""
 "### This is a YAML representation of the cluster member.\n"
 "### Any line starting with a '# will be ignored."
@@ -641,6 +641,13 @@ msgstr ""
 msgid "%d (id: %d, online: %v, NUMA node: %v)"
 msgstr "%d (id: %d, online: %v, nó NUMA: %v)"
 
+#: cmd/incus/file.go:360 cmd/incus/file.go:986
+#: cmd/incus/storage_volume_file.go:342 cmd/incus/storage_volume_file.go:1106
+#: cmd/incus/utils_sftp.go:549
+#, c-format
+msgid "%d%% (%s/s)"
+msgstr "%d%% (%s/s)"
+
 #: cmd/incus/admin_init_interactive.go:440
 #, c-format
 msgid "%q is not a block device"
@@ -666,13 +673,25 @@ msgstr "%s (%d mais)"
 msgid "%s (%s) (%d available)"
 msgstr "%s (%s) (%d disponível)"
 
+#: cmd/incus/file.go:726 cmd/incus/file.go:988
+#: cmd/incus/storage_volume_file.go:868 cmd/incus/storage_volume_file.go:1108
+#: cmd/incus/utils_sftp.go:393
+#, c-format
+msgid "%s (%s/s)"
+msgstr "%s (%s/s)"
+
 #: cmd/incus/admin_recover.go:63
 #, c-format
 msgid "%s (backend=%q, source=%q)"
 msgstr "%s (backend=%q, fonte=%q)"
 
-#: cmd/incus/file.go:718 cmd/incus/storage_volume_file.go:822
-#: cmd/incus/utils_copy.go:102 cmd/incus/utils_sftp.go:572
+#: cmd/incus/utils_copy.go:526
+#, c-format
+msgid "%s from %s"
+msgstr "%s de %s"
+
+#: cmd/incus/file.go:862 cmd/incus/storage_volume_file.go:994
+#: cmd/incus/utils_copy.go:108 cmd/incus/utils_sftp.go:629
 #, c-format
 msgid "%s is not a directory"
 msgstr "%s não é um diretório"
@@ -692,12 +711,12 @@ msgstr "%s: %s"
 msgid "%s; did you forget a space in %s?\n"
 msgstr "%s; esqueceu-se de um espaço em %s?\n"
 
-#: cmd/incus/utils_sftp.go:426
+#: cmd/incus/utils_sftp.go:483
 #, c-format
 msgid "'%s' isn't a supported file type"
 msgstr "'%s' não é um tipo de ficheiro suportado"
 
-#: cmd/incus/low_level.go:751
+#: cmd/incus/low_level.go:712
 msgid "(binary data)"
 msgstr "(dados binários)"
 
@@ -706,17 +725,17 @@ msgstr "(dados binários)"
 msgid "(default layout: %s)"
 msgstr "(disposição predefinida: %s)"
 
-#: cmd/incus/low_level.go:756
+#: cmd/incus/low_level.go:717
 #, c-format
 msgid "(error: %w)"
 msgstr "(erro: %w)"
 
-#: cmd/incus/low_level.go:743
+#: cmd/incus/low_level.go:704
 msgid "(no timestamp)"
 msgstr "(sem marca temporal)"
 
-#: cmd/incus/low_level.go:1613 cmd/incus/low_level.go:1621
-#: cmd/incus/low_level.go:1641 cmd/incus/low_level.go:1649
+#: cmd/incus/low_level.go:1574 cmd/incus/low_level.go:1582
+#: cmd/incus/low_level.go:1602 cmd/incus/low_level.go:1610
 msgid "(not a certificate)"
 msgstr "(não é um certificado)"
 
@@ -756,12 +775,12 @@ msgstr "- Porto %d (%s)"
 msgid "--all cannot be used together with other arguments"
 msgstr "--all não pode ser usado juntamente com outros argumentos"
 
-#: cmd/incus/low_level.go:883 cmd/incus/low_level.go:907
+#: cmd/incus/low_level.go:844 cmd/incus/low_level.go:868
 #, c-format
 msgid "--attributes cannot be used with --format=%s"
 msgstr "--attributes não pode ser usado com --format=%s"
 
-#: cmd/incus/low_level.go:1219
+#: cmd/incus/low_level.go:1180
 msgid "--bundle cannot be used with --type"
 msgstr "--bundle não pode ser usado com --type"
 
@@ -794,12 +813,12 @@ msgstr "--instance-only não pode ser passado quando a fonte é um instantâneo"
 msgid "--network-port can't be used without --network-address"
 msgstr "--network-port não pode ser usado sem --network-address"
 
-#: cmd/incus/utils_copy.go:71
+#: cmd/incus/utils_copy.go:77
 msgid "--no-dereference/-P cannot be used together with stdout as a target"
 msgstr ""
 "--no-dereference/-P não pode ser usado juntamente com stdout como um alvo"
 
-#: cmd/incus/utils_copy.go:46
+#: cmd/incus/utils_copy.go:52
 msgid ""
 "--no-dereference/-P, --follow/-H, and --dereference/-L are mutually exclusive"
 msgstr ""
@@ -822,7 +841,7 @@ msgstr "--override-boot não pode ser usado com instâncias congeladas"
 msgid "--override-boot only works with a single instance"
 msgstr "--override-boot só funciona com uma única instância"
 
-#: cmd/incus/low_level.go:1753
+#: cmd/incus/low_level.go:1714
 msgid "--owner and --type require --all to be set"
 msgstr "--owner e-type requer --all para ser definido"
 
@@ -830,11 +849,11 @@ msgstr "--owner e-type requer --all para ser definido"
 msgid "--project cannot be used with the query command"
 msgstr "--project não pode ser usado com o comando query"
 
-#: cmd/incus/utils_copy.go:107
+#: cmd/incus/utils_copy.go:113
 msgid "--recursive/-r is required when pulling directories"
 msgstr "--recursive/-r é requerido quando se puxam directórios"
 
-#: cmd/incus/utils_copy.go:152
+#: cmd/incus/utils_copy.go:160
 msgid "--recursive/-r is required when pushing directories"
 msgstr "--recursive/-r é requerido quando se empurram diretórios"
 
@@ -859,16 +878,16 @@ msgstr "--target só pode ser usado com agrupamentos"
 msgid "--target cannot be used with instances"
 msgstr "--target não pode ser usado com instâncias"
 
-#: cmd/incus/low_level.go:911
+#: cmd/incus/low_level.go:872
 #, c-format
 msgid "--timestamp cannot be used with --format=%s"
 msgstr "--timestamp não pode ser usado com --format=%s"
 
-#: cmd/incus/remote.go:562 cmd/incus/remote.go:926
+#: cmd/incus/remote.go:551 cmd/incus/remote.go:901
 msgid "--tls-cert and --tls-key must be used together"
 msgstr "--tls-cert e --tls-key têm de ser usados juntamente"
 
-#: cmd/incus/remote.go:558
+#: cmd/incus/remote.go:547
 msgid "--tls-p12 can't be used with --tls-cert or --tls-key"
 msgstr "--tls-p12 não pode ser usado com --tls-cert ou --tls-key"
 
@@ -877,17 +896,17 @@ msgstr "--tls-p12 não pode ser usado com --tls-cert ou --tls-key"
 msgid "=> Query %d:"
 msgstr "=> Consultar %d:"
 
-#: cmd/incus/low_level.go:1326
+#: cmd/incus/low_level.go:1287
 msgid ""
 "A PK certificate is already enrolled; remove it first to enroll a new one"
 msgstr ""
 "Um certificado PK já está inscrito; remova-o primeiro para inscrever um novo"
 
-#: cmd/incus/remote.go:938
+#: cmd/incus/remote.go:913
 msgid "A client certificate is already present"
 msgstr "Um certificado de cliente já está presente"
 
-#: cmd/incus/file.go:767 cmd/incus/storage_volume_file.go:860
+#: cmd/incus/file.go:911 cmd/incus/storage_volume_file.go:1032
 msgid ""
 "A target file name must be specified when pushing from stdin; the target is "
 "a directory"
@@ -927,25 +946,25 @@ msgstr "Caminho do API"
 msgid "APP"
 msgstr "APLICAÇÃO"
 
-#: cmd/incus/cluster.go:148 cmd/incus/image.go:1072 cmd/incus/list.go:95
+#: cmd/incus/cluster.go:149 cmd/incus/image.go:1072 cmd/incus/list.go:95
 msgid "ARCHITECTURE"
 msgstr "ARQUITECTURA"
 
-#: cmd/incus/low_level.go:698
+#: cmd/incus/low_level.go:659
 msgid "ATTRIBUTES"
 msgstr "ATRIBUTOS"
 
-#: cmd/incus/remote.go:1290
+#: cmd/incus/remote.go:1265
 msgid "AUTH TYPE"
 msgstr "TIPO DE AUTORIZAÇÃO"
 
-#: cmd/incus/remote.go:154
+#: cmd/incus/remote.go:155
 msgid "Accept certificate"
 msgstr "Aceitar certificado"
 
 #: cmd/incus/storage_bucket.go:830
 msgid "Access key (auto-generated if empty)"
-msgstr "Chave de acesso (autogerada se vazia)"
+msgstr "Chave de acesso (auto-gerada se vazia)"
 
 #: cmd/incus/storage_bucket.go:895
 #, c-format
@@ -955,6 +974,11 @@ msgstr "Chave de acesso: %s"
 #: cmd/incus/config.go:385 cmd/incus/config_device.go:327
 msgid "Access the expanded configuration"
 msgstr "Acesso à configuração expandida"
+
+#: cmd/incus/utils_sftp.go:791
+#, c-format
+msgid "Accessed: %s"
+msgstr "Acedido: %s"
 
 #: cmd/incus/warning.go:172 cmd/incus/warning.go:173
 msgid "Acknowledge warning"
@@ -969,7 +993,7 @@ msgstr "Ação"
 msgid "Action %q isn't supported by this tool"
 msgstr "Acção %q não é suportada por esta ferramenta"
 
-#: cmd/incus/low_level.go:1167 cmd/incus/low_level.go:1168
+#: cmd/incus/low_level.go:1128 cmd/incus/low_level.go:1129
 msgid "Add Secure Boot signatures"
 msgstr "Adicionar assinaturas de Arranque Seguro"
 
@@ -1009,11 +1033,11 @@ msgstr "Adiciona membro a grupo"
 msgid "Add new aliases"
 msgstr "Adiciona novos aliases"
 
-#: cmd/incus/remote.go:137
+#: cmd/incus/remote.go:138
 msgid "Add new remote servers"
 msgstr "Adiciona novos servidores remotos"
 
-#: cmd/incus/remote.go:138
+#: cmd/incus/remote.go:139
 msgid ""
 "Add new remote servers\n"
 "\n"
@@ -1137,7 +1161,7 @@ msgstr "Endereço: %v"
 msgid "Addresses"
 msgstr "Endereços"
 
-#: cmd/incus/remote.go:451
+#: cmd/incus/remote.go:439
 msgid "Addresses cannot be empty"
 msgstr "Endereços não podem ser vazios"
 
@@ -1188,7 +1212,7 @@ msgstr "Aliases já existem: %s"
 msgid "Aliases:"
 msgstr "Nomes alternativos (Aliases):"
 
-#: cmd/incus/cluster.go:1642
+#: cmd/incus/cluster.go:1649
 msgid "All existing data is lost when joining a cluster, continue?"
 msgstr ""
 "Todos os dados existentes são perdidos quando se junta a um agrupamento, "
@@ -1203,7 +1227,7 @@ msgstr "Todos os perfis removidos de %s"
 msgid "All projects"
 msgstr "Todos os projetos"
 
-#: cmd/incus/remote.go:341
+#: cmd/incus/remote.go:335
 msgid "All server addresses are unavailable"
 msgstr "Todos os endereços do servidor não estão disponíveis"
 
@@ -1224,17 +1248,18 @@ msgstr "Alocação %q de rede desconhecida %q"
 msgid "Alternative certificate name"
 msgstr "Nome de certificado alternativo"
 
-#: cmd/incus/file.go:445 cmd/incus/file.go:675
-#: cmd/incus/storage_volume_file.go:581 cmd/incus/storage_volume_file.go:778
+#: cmd/incus/file.go:124 cmd/incus/file.go:564 cmd/incus/file.go:815
+#: cmd/incus/storage_volume_file.go:120 cmd/incus/storage_volume_file.go:743
+#: cmd/incus/storage_volume_file.go:946
 msgid "Always follow symbolic links in source path"
 msgstr "Seguir sempre os links simbólicos no caminho da fonte"
 
-#: cmd/incus/file.go:1023
+#: cmd/incus/file.go:1227
 #, c-format
 msgid "An instance path is required for %s"
 msgstr "E necessário um caminho de instância para %s"
 
-#: cmd/incus/cluster.go:148 cmd/incus/image.go:1072 cmd/incus/list.go:95
+#: cmd/incus/cluster.go:149 cmd/incus/image.go:1072 cmd/incus/list.go:95
 msgid "Architecture"
 msgstr "Arquitetura"
 
@@ -1249,11 +1274,11 @@ msgstr "Arquitetura: %s"
 msgid "Architecture: %v"
 msgstr "Arquitetura: %v"
 
-#: cmd/incus/cluster.go:1532
+#: cmd/incus/cluster.go:1539
 msgid "Are you joining an existing cluster?"
 msgstr "Está a juntar-se a um agrupamento existente?"
 
-#: cmd/incus/cluster.go:1372
+#: cmd/incus/cluster.go:1379
 #, c-format
 msgid "Are you sure you want to %s cluster member %q? (yes/no) [default=no]: "
 msgstr ""
@@ -1322,15 +1347,15 @@ msgstr ""
 "A tentar arrancar uma opção de arranque específica (definir para `ask` para "
 "uma escolha interativa)"
 
-#: cmd/incus/low_level.go:698
+#: cmd/incus/low_level.go:659
 msgid "Attributes"
 msgstr "Atributos"
 
-#: cmd/incus/remote.go:1290
+#: cmd/incus/remote.go:1265
 msgid "Authentication type"
 msgstr "Tipo de autenticação"
 
-#: cmd/incus/remote.go:810
+#: cmd/incus/remote.go:785
 #, c-format
 msgid "Authentication type '%s' not supported by server"
 msgstr "Tipo de autenticação '%s' não suportado pelo servidor"
@@ -1357,7 +1382,7 @@ msgstr "Modo automático (não interativo)"
 msgid "Available Commands"
 msgstr "Comandos Disponíveis"
 
-#: cmd/incus/remote.go:194
+#: cmd/incus/remote.go:195
 msgid "Available projects:"
 msgstr "Projetos disponíveis:"
 
@@ -1437,7 +1462,7 @@ msgstr "Imagem de impressão digital base (longa)"
 msgid "Base image fingerprint (short)"
 msgstr "Imagem de impressão digital base (curta)"
 
-#: cmd/incus/remote.go:161
+#: cmd/incus/remote.go:162
 msgid "Binary helper for retrieving credentials"
 msgstr "Ajudante binário para recuperar credenciais"
 
@@ -1467,7 +1492,7 @@ msgstr "Ponte:"
 msgid "Bucket description"
 msgstr "Descrição de bucket"
 
-#: cmd/incus/low_level.go:852
+#: cmd/incus/low_level.go:813
 msgid "Bulk NVRAM variable update is only supported for non-binary formats"
 msgstr ""
 "Atualização da variável NVRAM a granel só é suportado para formatos não-"
@@ -1547,7 +1572,7 @@ msgstr "Incapaz de unir endereço %q: %w"
 
 #: cmd/incus/move.go:127
 msgid "Can't override configuration or profiles in local rename"
-msgstr "Incapaz de sobrepor configuração ou perfis em renomeação local"
+msgstr "Incapaz de sobrepor configuração ou perfis em re-nomeação local"
 
 #: cmd/incus/move.go:131
 msgid "Can't perform an incremental transfer in local rename"
@@ -1567,7 +1592,7 @@ msgstr "Incapaz de ler do arquivo de ambiente: %w"
 msgid "Can't read from stdin: %w"
 msgstr "Incapaz de ler de stdin: %w"
 
-#: cmd/incus/remote.go:1611
+#: cmd/incus/remote.go:1577
 msgid "Can't remove the default remote"
 msgstr "Incapaz de remover o remoto predefinido"
 
@@ -1596,7 +1621,7 @@ msgstr ""
 #: cmd/incus/config.go:620
 #, c-format
 msgid "Can't unset key '%s', it's not currently set"
-msgstr "Não pode des-definir chave '%s', não está definida atualmente"
+msgstr "Não pode remover definição de chave '%s', não está definida atualmente"
 
 #: cmd/incus/admin_init.go:74
 msgid "Can't use --auto and --preseed together"
@@ -1622,11 +1647,21 @@ msgstr "Não pode usar ambos --no-expiry e --expiry"
 msgid "Cancelable"
 msgstr "Cancelável"
 
-#: cmd/incus/low_level.go:1103
+#: cmd/incus/low_level.go:1064
 msgid "Cannot add signature without --bundle"
 msgstr "Não pode adicionar assinatura sem --bundle"
 
-#: cmd/incus/remote.go:629
+#: cmd/incus/file.go:173
+#, c-format
+msgid "Cannot copy within the same instance %s"
+msgstr "Não pode copiar dentro da mesma instância %s"
+
+#: cmd/incus/storage_volume_file.go:182
+#, c-format
+msgid "Cannot copy within the same volume %s"
+msgstr "Não pode copiar dentro do mesmo volume %s"
+
+#: cmd/incus/remote.go:618
 msgid "Cannot mix HTTPS and Unix URLs"
 msgstr "Não pode misturar URLs HTTPS e Unix"
 
@@ -1667,7 +1702,7 @@ msgstr "Não pode definir --volume-only quando copia um instantâneo"
 msgid "Cannot set key: %s"
 msgstr "Não pode definir a chave: %s"
 
-#: cmd/incus/low_level.go:1099 cmd/incus/low_level.go:1226
+#: cmd/incus/low_level.go:1060 cmd/incus/low_level.go:1187
 msgid "Cannot store a signature in PK, KEK or dbt"
 msgstr "Incapaz de armazenar uma assinatura em PK, KEK ou dbt"
 
@@ -1690,7 +1725,7 @@ msgstr "Testemunho de adição de certificado para %s apagado"
 msgid "Certificate description"
 msgstr "Descrição do certificado"
 
-#: cmd/incus/remote.go:395
+#: cmd/incus/remote.go:394
 #, c-format
 msgid ""
 "Certificate fingerprint mismatch between certificate token and server %q"
@@ -1698,7 +1733,7 @@ msgstr ""
 "Não correspondência da impressão digital do certificado entre testemunho de "
 "certificado e servidor %q"
 
-#: cmd/incus/cluster.go:1584 cmd/incus/cluster.go:1786
+#: cmd/incus/cluster.go:1591 cmd/incus/cluster.go:1793
 #, c-format
 msgid ""
 "Certificate fingerprint mismatch between join token and cluster member %q"
@@ -1706,7 +1741,7 @@ msgstr ""
 "Não correspondência da impressão digital do certificado entre testemunho de "
 "junção e membro de agrupamento %q"
 
-#: cmd/incus/remote.go:707
+#: cmd/incus/remote.go:696
 #, c-format
 msgid "Certificate fingerprint: %s"
 msgstr "Impressão digital do certificado: %s"
@@ -1724,7 +1759,7 @@ msgstr "Chassis"
 msgid "Checking if the daemon is ready (attempt %d)"
 msgstr "A verificar se o daemon está pronto (tentativa %d)"
 
-#: cmd/incus/cluster.go:1691
+#: cmd/incus/cluster.go:1698
 #, c-format
 msgid "Choose %s:"
 msgstr "Escolher %s:"
@@ -1734,7 +1769,7 @@ msgstr "Escolher %s:"
 msgid "Client %s certificate add token:"
 msgstr "Certificado e testemunho do cliente %s:"
 
-#: cmd/incus/remote.go:867
+#: cmd/incus/remote.go:842
 msgid "Client certificate now trusted by server:"
 msgstr "Certificado de cliente agora confiado pelo servidor:"
 
@@ -1772,7 +1807,7 @@ msgstr "Grupo de agrupamento %s renomeado para %s"
 msgid "Cluster group description"
 msgstr "Descrição do grupo de agrupamento"
 
-#: cmd/incus/cluster.go:1170
+#: cmd/incus/cluster.go:1171
 #, c-format
 msgid "Cluster join token for %s deleted"
 msgstr "Testemunho de junção a agrupamento para %s apagado"
@@ -1842,7 +1877,7 @@ msgstr "Membro do agrupamento %s removido do grupo %s"
 msgid "Cluster member name"
 msgstr "Nome de membro do agrupamento"
 
-#: cmd/incus/cluster.go:758
+#: cmd/incus/cluster.go:759
 msgid "Clustering enabled"
 msgstr "Ativado o agrupamento"
 
@@ -1850,11 +1885,11 @@ msgstr "Ativado o agrupamento"
 msgid "Columns"
 msgstr "Colunas"
 
-#: cmd/incus/main.go:156
+#: cmd/incus/main.go:161
 msgid "Command line client for Incus"
 msgstr "Cliente de linha de comandos para Incus"
 
-#: cmd/incus/main.go:157
+#: cmd/incus/main.go:162
 msgid ""
 "Command line client for Incus\n"
 "\n"
@@ -1893,7 +1928,7 @@ msgstr ""
 "Algoritmo de compressão a usar (nenhum para não comprimido, ignorado para "
 "volumes de armazenamento ISO)"
 
-#: cmd/incus/copy.go:60 cmd/incus/create.go:62 cmd/incus/import.go:55
+#: cmd/incus/copy.go:60 cmd/incus/create.go:62 cmd/incus/import.go:59
 msgid ""
 "Config key/value to apply to the new instance (may be passed multiple times)"
 msgstr ""
@@ -1927,7 +1962,7 @@ msgstr ""
 msgid "Config option should be in the format KEY=VALUE"
 msgstr "Opção de confiança deve estar no formato CHAVE=VALOR"
 
-#: cmd/incus/cluster.go:856 cmd/incus/cluster_group.go:369
+#: cmd/incus/cluster.go:857 cmd/incus/cluster_group.go:369
 #: cmd/incus/config.go:269 cmd/incus/config.go:344
 #: cmd/incus/config_metadata.go:148 cmd/incus/config_trust.go:337
 #: cmd/incus/image.go:490 cmd/incus/network.go:761 cmd/incus/network_acl.go:650
@@ -1964,7 +1999,7 @@ msgstr "A ligar ao daemon (tentativa %d)"
 msgid "Connection to the instance failed: %v"
 msgstr "Ligação à instância falhou: %v"
 
-#: cmd/incus/low_level.go:1171
+#: cmd/incus/low_level.go:1132
 msgid ""
 "Consider the input as a certificate and signature bundle instead of a "
 "certificate chain"
@@ -2000,7 +2035,15 @@ msgstr "Copia nomes alternativos (aliases) da fonte"
 
 #: cmd/incus/storage_volume.go:394 cmd/incus/storage_volume.go:395
 msgid "Copy custom storage volumes"
-msgstr "Copiar volumes de armazenamento personalizados"
+msgstr "Copia volumes de armazenamento personalizados"
+
+#: cmd/incus/storage_volume_file.go:108 cmd/incus/storage_volume_file.go:110
+msgid "Copy files across different custom volumes"
+msgstr "Copia ficheiros entre diferentes volumes personalizados"
+
+#: cmd/incus/file.go:112 cmd/incus/file.go:114
+msgid "Copy files across different instances"
+msgstr "Copia ficheiros entre diferentes instâncias"
 
 #: cmd/incus/image.go:167
 msgid "Copy images between servers"
@@ -2068,8 +2111,9 @@ msgstr "Copia a instância sem seus instantâneos"
 msgid "Copy the volume without its snapshots"
 msgstr "Copia o volume sem seus instantâneos"
 
-#: cmd/incus/copy.go:69 cmd/incus/image.go:182 cmd/incus/profile.go:269
-#: cmd/incus/storage_volume.go:401
+#: cmd/incus/copy.go:69 cmd/incus/file.go:125 cmd/incus/image.go:182
+#: cmd/incus/profile.go:269 cmd/incus/storage_volume.go:401
+#: cmd/incus/storage_volume_file.go:121
 msgid "Copy to a project different from the source"
 msgstr "Copiar para um projeto diferente a partir da fonte"
 
@@ -2096,46 +2140,33 @@ msgstr "Núcleo %d"
 msgid "Cores:"
 msgstr "Núcleos:"
 
-#: cmd/incus/remote.go:743
-#, c-format
-msgid "Could not close server cert file %q: %w"
-msgstr "Não pode fechar o ficheiro de certificação do servidor %q: %w"
-
-#: cmd/incus/remote.go:291
-msgid "Could not create client cert dir"
-msgstr "Incapaz de criar o directório de certificado do cliente"
-
-#: cmd/incus/remote.go:401 cmd/incus/remote.go:727
-msgid "Could not create server cert dir"
-msgstr "Incapaz de criar o directório de certificado do servidor"
-
-#: cmd/incus/admin_update_certificate.go:55 cmd/incus/cluster.go:1239
+#: cmd/incus/admin_update_certificate.go:55 cmd/incus/cluster.go:1240
 #, c-format
 msgid "Could not find certificate file path: %s"
 msgstr "Incapaz de encontrar o caminho do ficheiro do certificado: %s"
 
-#: cmd/incus/admin_update_certificate.go:59 cmd/incus/cluster.go:1243
+#: cmd/incus/admin_update_certificate.go:59 cmd/incus/cluster.go:1244
 #, c-format
 msgid "Could not find certificate key file path: %s"
 msgstr "Incapaz de encontrar o caminho do ficheiro da chave do certificado: %s"
 
-#: cmd/incus/admin_update_certificate.go:64 cmd/incus/cluster.go:1248
+#: cmd/incus/admin_update_certificate.go:64 cmd/incus/cluster.go:1249
 #, c-format
 msgid "Could not read certificate file: %s with error: %v"
 msgstr "Incapaz de ler o ficheiro de certificado: %s com erro: %v"
 
-#: cmd/incus/admin_update_certificate.go:69 cmd/incus/cluster.go:1253
+#: cmd/incus/admin_update_certificate.go:69 cmd/incus/cluster.go:1254
 #, c-format
 msgid "Could not read certificate key file: %s with error: %v"
 msgstr "Incapaz de ler o ficheiro de chave de certificado: %s com erro: %v"
 
-#: cmd/incus/cluster.go:1270
+#: cmd/incus/cluster.go:1278
 #, c-format
 msgid "Could not write new remote certificate for remote '%s' with error: %v"
 msgstr ""
 "Incapaz de escrever novo certificado remoto para remoto '%s' com erro: %v"
 
-#: cmd/incus/remote.go:738
+#: cmd/incus/remote.go:718
 #, c-format
 msgid "Could not write server cert file %q: %w"
 msgstr "Incapaz de escrever o ficheiro de certificação do servidor %q: %w"
@@ -2161,11 +2192,11 @@ msgstr "Criar um grupo de agrupamento"
 msgid "Create a dirty bitmap on a storage volume"
 msgstr "Criar um mapa de bits sujo num volume de armazenamento"
 
-#: cmd/incus/low_level.go:104
+#: cmd/incus/low_level.go:105
 msgid "Create a dirty bitmap on a virtual machine"
 msgstr "Criar um mapa de bits sujo numa máquina virtual"
 
-#: cmd/incus/low_level.go:105
+#: cmd/incus/low_level.go:106
 msgid ""
 "Create a dirty bitmap on the root and dependent disks of a running virtual "
 "machine"
@@ -2194,21 +2225,22 @@ msgstr "Cria uma instância vazia"
 msgid "Create and start instances from images"
 msgstr "Cria e inicia instâncias a partir de imagens"
 
-#: cmd/incus/file.go:114 cmd/incus/file.go:440 cmd/incus/file.go:667
-#: cmd/incus/storage_volume_file.go:110 cmd/incus/storage_volume_file.go:576
-#: cmd/incus/storage_volume_file.go:770
+#: cmd/incus/file.go:119 cmd/incus/file.go:233 cmd/incus/file.go:559
+#: cmd/incus/file.go:807 cmd/incus/storage_volume_file.go:115
+#: cmd/incus/storage_volume_file.go:218 cmd/incus/storage_volume_file.go:738
+#: cmd/incus/storage_volume_file.go:938
 msgid "Create any directories necessary"
 msgstr "Cria quaisquer directórios necessários"
 
-#: cmd/incus/storage_volume_file.go:98
+#: cmd/incus/storage_volume_file.go:206
 msgid "Create files and directories in custom vollume"
 msgstr "Cria ficheiros e directórios em volume personalizado"
 
-#: cmd/incus/storage_volume_file.go:99
+#: cmd/incus/storage_volume_file.go:207
 msgid "Create files and directories in custom volume"
 msgstr "Cria ficheiros e directórios volume personalizado"
 
-#: cmd/incus/file.go:102 cmd/incus/file.go:103
+#: cmd/incus/file.go:221 cmd/incus/file.go:222
 msgid "Create files and directories in instances"
 msgstr "Cria ficheiros e directórios em instâncias"
 
@@ -2303,7 +2335,7 @@ msgstr "Criar projetos"
 msgid "Create storage pools"
 msgstr "Criar pools de armazenamento"
 
-#: cmd/incus/low_level.go:112 cmd/incus/storage_volume_bitmap.go:75
+#: cmd/incus/low_level.go:113 cmd/incus/storage_volume_bitmap.go:75
 msgid "Create the bitmap in the disabled state"
 msgstr "Criar o mapa de bits em estado de desativado"
 
@@ -2326,7 +2358,12 @@ msgstr "Criado: %s"
 msgid "Creating %s"
 msgstr "A criar %s"
 
-#: cmd/incus/file.go:230 cmd/incus/storage_volume_file.go:223
+#: cmd/incus/utils_sftp.go:657
+#, c-format
+msgid "Creating %s (%s)"
+msgstr "A criar %s (%s)"
+
+#: cmd/incus/file.go:349 cmd/incus/storage_volume_file.go:331
 #, c-format
 msgid "Creating %s: %%s"
 msgstr "A criar %s: %%s"
@@ -2380,7 +2417,7 @@ msgstr ""
 "Colunas personalizadas podem ser definidas com “properties:<chave>”, ex. "
 "“properties:os”."
 
-#: cmd/incus/utils_sftp.go:524
+#: cmd/incus/utils_sftp.go:581
 #, c-format
 msgid "Cyclic symbolic link %q"
 msgstr "Links simbólico cíclico %q"
@@ -2389,7 +2426,7 @@ msgstr "Links simbólico cíclico %q"
 msgid "DEFAULT TARGET ADDRESS"
 msgstr "ENDEREÇOS DE ALVO PREDEFINIDOS"
 
-#: cmd/incus/action.go:330 cmd/incus/cluster.go:150
+#: cmd/incus/action.go:330 cmd/incus/cluster.go:151
 #: cmd/incus/cluster_group.go:418 cmd/incus/config_trust.go:382
 #: cmd/incus/image.go:1073 cmd/incus/image_alias.go:187 cmd/incus/list.go:98
 #: cmd/incus/network.go:1037 cmd/incus/network_acl.go:107
@@ -2466,11 +2503,11 @@ msgstr "Apaga grupos de agrupamento (cluster)"
 msgid "Delete custom storage volumes"
 msgstr "Apaga volumes de armazenamento personalizados"
 
-#: cmd/incus/storage_volume_file.go:268 cmd/incus/storage_volume_file.go:269
+#: cmd/incus/storage_volume_file.go:376 cmd/incus/storage_volume_file.go:377
 msgid "Delete files in custom volume"
 msgstr "Apaga ficheiros em volume personalizado"
 
-#: cmd/incus/file.go:273 cmd/incus/file.go:274
+#: cmd/incus/file.go:392 cmd/incus/file.go:393
 msgid "Delete files in instances"
 msgstr "Apaga ficheiros em instâncias"
 
@@ -2565,7 +2602,7 @@ msgstr "Apaga instantâneos de volume de armazenamento"
 msgid "Delete warnings"
 msgstr "Apaga avisos"
 
-#: cmd/incus/cluster.go:150 cmd/incus/cluster_group.go:418
+#: cmd/incus/cluster.go:151 cmd/incus/cluster_group.go:418
 #: cmd/incus/config_trust.go:382 cmd/incus/image.go:1073
 #: cmd/incus/image_alias.go:187 cmd/incus/list.go:98 cmd/incus/network.go:1037
 #: cmd/incus/network_acl.go:107 cmd/incus/network_address_set.go:103
@@ -2703,19 +2740,19 @@ msgstr "Não recebi o nome do novo instantâneo de volume a partir do servidor"
 msgid "Directory import is not available on this platform"
 msgstr "Importação de diretório não está disponível nesta plataforma"
 
-#: cmd/incus/exec.go:73
+#: cmd/incus/exec.go:79
 msgid "Directory to run the command in (default /root)"
 msgstr "Diretório para correr o comando em (predefinição /root)"
 
-#: cmd/incus/file.go:971 cmd/incus/storage_volume_file.go:403
+#: cmd/incus/file.go:1175 cmd/incus/storage_volume_file.go:565
 msgid "Disable authentication when using SSH SFTP listener"
 msgstr "Desativa a autenticação quando se usa escuta SSH SFTP"
 
-#: cmd/incus/exec.go:69
+#: cmd/incus/exec.go:75
 msgid "Disable pseudo-terminal allocation"
 msgstr "Desativa alocação pseudo-terminal"
 
-#: cmd/incus/exec.go:70
+#: cmd/incus/exec.go:76
 msgid "Disable stdin (reads from /dev/null)"
 msgstr "Desativa stdin (lê de /dev/null)"
 
@@ -2788,17 +2825,17 @@ msgstr "Deseja configurar uma nova pool de armazenamento?"
 
 #: cmd/incus/admin_init_interactive.go:518
 msgid "Do you want to continue without thin provisioning?"
-msgstr "Deseja continuar sem provisionamento fino?"
+msgstr "Deseja continuar sem aprovisionamento fino?"
 
-#: cmd/incus/cluster.go:609
+#: cmd/incus/cluster.go:610
 msgid "Don't require user confirmation for using --force"
 msgstr "Não requer confirmação do utilizador para usar --force"
 
-#: cmd/incus/main.go:180
+#: cmd/incus/main.go:185
 msgid "Don't show progress information"
 msgstr "Não mostra informações de progresso"
 
-#: cmd/incus/low_level.go:1174
+#: cmd/incus/low_level.go:1135
 msgid ""
 "Don’t import the file as a certificate but rather compute and import its "
 "digest (sha256|sha384|sha512)"
@@ -2856,7 +2893,7 @@ msgstr "EFÉMERO"
 msgid "EXISTING: %q (backend=%q, source=%q)"
 msgstr "EXISTENTE: %q (backend=%q, source=%q)"
 
-#: cmd/incus/cluster.go:1022 cmd/incus/config_trust.go:384
+#: cmd/incus/cluster.go:1023 cmd/incus/config_trust.go:384
 #: cmd/incus/config_trust.go:494 cmd/incus/snapshot.go:319
 #: cmd/incus/storage_volume_snapshot.go:322
 msgid "EXPIRES"
@@ -2866,15 +2903,15 @@ msgstr "EXPIRA"
 msgid "Edit a cluster group"
 msgstr "Edita um grupo de agrupamento"
 
-#: cmd/incus/cluster.go:773 cmd/incus/cluster.go:774
+#: cmd/incus/cluster.go:774 cmd/incus/cluster.go:775
 msgid "Edit cluster member configurations as YAML"
 msgstr "Edita configurações de membros de agrupamento como YAML"
 
-#: cmd/incus/file.go:357 cmd/incus/file.go:358
+#: cmd/incus/file.go:476 cmd/incus/file.go:477
 msgid "Edit files in instances"
 msgstr "Edita ficheiros em instâncias"
 
-#: cmd/incus/storage_volume_file.go:491 cmd/incus/storage_volume_file.go:492
+#: cmd/incus/storage_volume_file.go:653 cmd/incus/storage_volume_file.go:654
 msgid "Edit files in storage volumes"
 msgstr "Edita ficheiros em volumes de armazenamento"
 
@@ -2882,7 +2919,7 @@ msgstr "Edita ficheiros em volumes de armazenamento"
 msgid "Edit image properties"
 msgstr "Edita propriedades de imagem"
 
-#: cmd/incus/low_level.go:476 cmd/incus/low_level.go:477
+#: cmd/incus/low_level.go:437 cmd/incus/low_level.go:438
 msgid "Edit instance UEFI variables"
 msgstr "Editar variáveis UEFI da instância"
 
@@ -2988,11 +3025,11 @@ msgstr ""
 msgid "Empty property name in '%s'"
 msgstr "Nome de propriedade vazio em '%s'"
 
-#: cmd/incus/cluster.go:690
+#: cmd/incus/cluster.go:691
 msgid "Enable clustering on a single non-clustered server"
 msgstr "Ativar agrupamento num servidor único não agrupado"
 
-#: cmd/incus/cluster.go:691
+#: cmd/incus/cluster.go:692
 msgid ""
 "Enable clustering on a single non-clustered server\n"
 "\n"
@@ -3016,7 +3053,7 @@ msgstr ""
 "um valor\n"
 "  para o endereço se ainda não estiver definido."
 
-#: cmd/incus/remote.go:907
+#: cmd/incus/remote.go:882
 msgid "Encrypt the private key with a password"
 msgstr "Encriptar a chave privada com uma palavra passe"
 
@@ -3045,7 +3082,7 @@ msgstr "Entradas"
 msgid "Entry TTL"
 msgstr "Entrada TTL"
 
-#: cmd/incus/exec.go:66
+#: cmd/incus/exec.go:72
 msgid ""
 "Environment variable to set (e.g. HOME=/home/foo) (may be passed multiple "
 "times)"
@@ -3057,7 +3094,7 @@ msgstr ""
 msgid "Ephemeral instance"
 msgstr "Instância efémera"
 
-#: cmd/incus/cluster.go:1578 cmd/incus/cluster.go:1780
+#: cmd/incus/cluster.go:1585 cmd/incus/cluster.go:1787
 #, c-format
 msgid "Error connecting to existing cluster member %q: %v"
 msgstr "Erro ao ligar a membro de agrupamento existente %q: %v"
@@ -3077,7 +3114,7 @@ msgstr "Erro ao descodificar dados: %v"
 msgid "Error retrieving aliases: %w"
 msgstr "Erro ao obter aliases: %w"
 
-#: cmd/incus/cluster.go:474 cmd/incus/cluster_group.go:846
+#: cmd/incus/cluster.go:475 cmd/incus/cluster_group.go:846
 #: cmd/incus/config.go:580 cmd/incus/config.go:612 cmd/incus/network.go:1334
 #: cmd/incus/network_acl.go:477 cmd/incus/network_address_set.go:357
 #: cmd/incus/network_forward.go:454 cmd/incus/network_integration.go:524
@@ -3100,7 +3137,7 @@ msgstr "Erro ao definir o tamanho do termo %s"
 msgid "Error unsetting properties: %v"
 msgstr "Erro ao remover definições de propriedades: %v"
 
-#: cmd/incus/cluster.go:468 cmd/incus/cluster_group.go:840
+#: cmd/incus/cluster.go:469 cmd/incus/cluster_group.go:840
 #: cmd/incus/network.go:1328 cmd/incus/network_acl.go:471
 #: cmd/incus/network_forward.go:448 cmd/incus/network_integration.go:518
 #: cmd/incus/network_load_balancer.go:434 cmd/incus/network_peer.go:469
@@ -3117,7 +3154,7 @@ msgstr "Erro ao remover definição: %v"
 msgid "Error updating template file: %s"
 msgstr "Erro ao atualizar ficheiro modelo: %s"
 
-#: cmd/incus/main.go:445
+#: cmd/incus/main.go:453
 #, c-format
 msgid "Error while executing alias expansion: %s\n"
 msgstr "Erro ao executar a expansão de alias: %s\n"
@@ -3126,11 +3163,11 @@ msgstr "Erro ao executar a expansão de alias: %s\n"
 msgid "Error:"
 msgstr "Erro:"
 
-#: cmd/incus/cluster.go:1304
+#: cmd/incus/cluster.go:1311
 msgid "Evacuate cluster member"
 msgstr "Evacuar membro do agrupamento"
 
-#: cmd/incus/cluster.go:1305
+#: cmd/incus/cluster.go:1312
 msgid ""
 "Evacuate cluster member\n"
 "\n"
@@ -3142,7 +3179,7 @@ msgstr ""
 "A bandeira de ação permite sobrepor a ação predefinida do lado do servidor "
 "(opção de configuração de instância \"cluster.evacuate\")"
 
-#: cmd/incus/cluster.go:1397
+#: cmd/incus/cluster.go:1404
 #, c-format
 msgid "Evacuating cluster member: %s"
 msgstr "A evacuar membro do agrupamento: %s"
@@ -3268,7 +3305,7 @@ msgstr "Esperado uma estrutura, obtido %v"
 msgid "Expected single IP"
 msgstr "Esperado IP único"
 
-#: cmd/incus/cluster.go:1022 cmd/incus/config_trust.go:384
+#: cmd/incus/cluster.go:1023 cmd/incus/config_trust.go:384
 #: cmd/incus/config_trust.go:494 cmd/incus/snapshot.go:319
 #: cmd/incus/storage_volume_snapshot.go:322
 msgid "Expiration date"
@@ -3296,11 +3333,11 @@ msgstr ""
 "Expiração para o novo instantâneo (seja em tempo de vida como `1d 3H` ou uma "
 "data em formato `2006/01/02 15:04 MST`)"
 
-#: cmd/incus/low_level.go:1348 cmd/incus/low_level.go:1349
+#: cmd/incus/low_level.go:1309 cmd/incus/low_level.go:1310
 msgid "Export Secure Boot signatures"
 msgstr "Exporta assinaturas de Arranque Seguro"
 
-#: cmd/incus/low_level.go:214
+#: cmd/incus/low_level.go:216
 msgid "Export a virtual machine's memory state"
 msgstr "Exporta estado de memória de uma máquina virtual"
 
@@ -3342,7 +3379,7 @@ msgstr "Exporta bucket de armazenamento"
 msgid "Export storage buckets as tarball."
 msgstr "Exporta buckets de armazenamento como tarball."
 
-#: cmd/incus/low_level.go:215
+#: cmd/incus/low_level.go:217
 msgid ""
 "Export the current memory state of a running virtual machine into a dump "
 "file.\n"
@@ -3350,7 +3387,7 @@ msgid ""
 msgstr ""
 "Exporta o estado de memória atual de uma máquina virtual em execução em um "
 "ficheiro de descarga.\n"
-"\t\tIsso pode ser útil para fins de depuração ou análise."
+"\t\tIsto pode ser útil para fins de depuração ou análise."
 
 #: cmd/incus/export.go:53
 msgid "Export the instance without its dependent volumes"
@@ -3382,7 +3419,7 @@ msgstr "A exportar a salvaguarda: %s"
 msgid "Exporting the image: %s"
 msgstr "A exportar a imagem: %s"
 
-#: cmd/incus/cluster.go:149
+#: cmd/incus/cluster.go:150
 msgid "FAILURE DOMAIN"
 msgstr "DOMÍNIO DE FALHA"
 
@@ -3392,8 +3429,8 @@ msgstr "NOME DE FICHEIRO"
 
 #: cmd/incus/config_trust.go:380 cmd/incus/config_trust.go:381
 #: cmd/incus/image.go:1075 cmd/incus/image.go:1076 cmd/incus/image_alias.go:184
-#: cmd/incus/image_alias.go:185 cmd/incus/low_level.go:1560
-#: cmd/incus/low_level.go:1561
+#: cmd/incus/image_alias.go:185 cmd/incus/low_level.go:1521
+#: cmd/incus/low_level.go:1522
 msgid "FINGERPRINT"
 msgstr "IMPRESSÃO DIGITAL"
 
@@ -3425,8 +3462,7 @@ msgstr "Falha ao verificar se instância %s existe: %w"
 msgid "Failed connecting to instance SFTP for client %q: %v"
 msgstr "Falha ao ligar a instância SFTP para cliente %q: %v"
 
-#: cmd/incus/file.go:1041 cmd/incus/storage_volume_file.go:460
-#: cmd/incus/storage_volume_file.go:642 cmd/incus/storage_volume_file.go:809
+#: cmd/incus/file.go:1245
 #, c-format
 msgid "Failed connecting to instance SFTP: %w"
 msgstr "Falhada ligação a instância SFTP: %w"
@@ -3436,6 +3472,12 @@ msgstr "Falhada ligação a instância SFTP: %w"
 msgid "Failed connecting to the daemon (attempt %d): %v"
 msgstr "Falhou ao ligar ao daemon (tentativa %d): %v"
 
+#: cmd/incus/storage_volume_file.go:157 cmd/incus/storage_volume_file.go:622
+#: cmd/incus/storage_volume_file.go:797 cmd/incus/storage_volume_file.go:981
+#, c-format
+msgid "Failed connecting to volume SFTP: %w"
+msgstr "Falhada ligação ao volume SFTP: %w"
+
 #: cmd/incus/config_trust.go:143
 #, c-format
 msgid "Failed converting token operation to certificate add token: %w"
@@ -3443,11 +3485,16 @@ msgstr ""
 "Falhou ao converter testemunho de operação para testemunho de adicionar "
 "certificado: %w"
 
-#: cmd/incus/cluster.go:992 cmd/incus/cluster.go:1618
+#: cmd/incus/cluster.go:993 cmd/incus/cluster.go:1625
 #, c-format
 msgid "Failed converting token operation to join token: %w"
 msgstr ""
 "Falhou ao converter testemunho de operação para testemunho de junção: %w"
+
+#: cmd/incus/utils_copy.go:376 cmd/incus/utils_copy.go:393
+#, c-format
+msgid "Failed creating directory %s in %s: %w"
+msgstr "Falhou ao criar diretório %s em %s: %w"
 
 #: cmd/incus/delete.go:146
 #, c-format
@@ -3464,7 +3511,7 @@ msgstr "Falhou ao apagar volume fonte após cópia: %w"
 msgid "Failed generating SSH host key: %w"
 msgstr "Falhou ao gerar chave SSH de máquina: %w"
 
-#: cmd/incus/cluster.go:1728
+#: cmd/incus/cluster.go:1735
 #, c-format
 msgid "Failed generating trust certificate: %w"
 msgstr "Falhou ao gerar certificado de confiança: %w"
@@ -3473,6 +3520,12 @@ msgstr "Falhou ao gerar certificado de confiança: %w"
 #, c-format
 msgid "Failed getting existing storage pools: %w"
 msgstr "Falhou ao obter pools de armazenamento existentes: %w"
+
+#: cmd/incus/file.go:654 cmd/incus/utils_copy.go:361
+#: cmd/incus/utils_copy.go:443
+#, c-format
+msgid "Failed getting information on %s in %s: %w"
+msgstr "Falhou ao obter informação sobre %s em %s: %w"
 
 #: cmd/incus/network_peer.go:319
 #, c-format
@@ -3483,6 +3536,11 @@ msgstr "Falhou ao obter estado do peer: %w"
 #, c-format
 msgid "Failed import request: %w"
 msgstr "Falhou ao importar pedido: %w"
+
+#: cmd/incus/utils_copy.go:452
+#, c-format
+msgid "Failed linking %s to %s in %s: %w"
+msgstr "Falhou ao vincular %s a %s em %s: %w"
 
 #: cmd/incus/create.go:152
 #, c-format
@@ -3509,15 +3567,40 @@ msgstr "Falhou ao analisar chave SSH de máquina: %w"
 msgid "Failed parsing validation response: %w"
 msgstr "Falhou ao analisar resposta de validação: %w"
 
-#: cmd/incus/low_level.go:1209 cmd/incus/low_level.go:1503
+#: cmd/incus/utils_copy.go:415
+#, c-format
+msgid "Failed pushing %s to %s in %s: %w"
+msgstr "Falhou ao empurrar %s para %s em %s: %w"
+
+#: cmd/incus/low_level.go:1170 cmd/incus/low_level.go:1464
 #, c-format
 msgid "Failed reading input file: %w"
 msgstr "Falhou ao ler o ficheiro de entrada: %w"
+
+#: cmd/incus/utils_copy.go:429
+#, c-format
+msgid "Failed removing %s in %s: %w"
+msgstr "Falhou ao remover %s em %s: %w"
 
 #: cmd/incus/action.go:355
 #, c-format
 msgid "Failed setting BootNext: %w"
 msgstr "Falhou ao definir BootNext: %w"
+
+#: cmd/incus/utils_copy.go:325
+#, c-format
+msgid "Failed setting access and modification times on %s in %s: %w"
+msgstr "Falhou ao definir tempos de acesso e modificação em %s em %s: %w"
+
+#: cmd/incus/utils_copy.go:298
+#, c-format
+msgid "Failed setting mode %s on %s in %s: %w"
+msgstr "Falhou ao definir modo %s em %s em %s: %w"
+
+#: cmd/incus/utils_copy.go:316
+#, c-format
+msgid "Failed setting owner %d/%d on %s in %s: %w"
+msgstr "Falhou ao definir dono %d/%d em %s em %s: %w"
 
 #: cmd/incus/console.go:435
 #, c-format
@@ -3529,17 +3612,17 @@ msgstr "Falhou ao iniciar comando: %w"
 msgid "Failed starting sshfs: %w"
 msgstr "Falhou ao iniciar sshfs: %w"
 
-#: cmd/incus/low_level.go:330 cmd/incus/port_forward.go:128
-#: cmd/incus/storage_volume.go:2673 cmd/incus/utils.go:643
+#: cmd/incus/low_level.go:331 cmd/incus/port_forward.go:128
+#: cmd/incus/storage_volume.go:2675 cmd/incus/utils.go:643
 #, c-format
 msgid "Failed to accept incoming connection: %w"
 msgstr "Falhou ao aceitar ligação a chegar: %w"
 
-#: cmd/incus/remote.go:351
+#: cmd/incus/remote.go:345
 msgid "Failed to add remote"
 msgstr "Falhou ao adicionar remoto"
 
-#: cmd/incus/cluster.go:1738
+#: cmd/incus/cluster.go:1745
 #, c-format
 msgid "Failed to add server cert to cluster: %w"
 msgstr "Falhou a adicionar certificado de servidor ao agrupamento: %w"
@@ -3560,12 +3643,7 @@ msgstr "Falhou ao verificar se o daemon está pronto (tentativa %d): %v"
 msgid "Failed to close export file: %w"
 msgstr "Falhou ao fechar ficheiro de exportação: %w"
 
-#: cmd/incus/remote.go:418
-#, c-format
-msgid "Failed to close server cert file %q: %w"
-msgstr "Falhou ao fechar ficheiro de certificado de servidor %q: %w"
-
-#: cmd/incus/cluster.go:750 cmd/incus/cluster.go:755
+#: cmd/incus/cluster.go:751 cmd/incus/cluster.go:756
 #, c-format
 msgid "Failed to configure cluster: %w"
 msgstr "Falhou ao configurar agrupamento: %w"
@@ -3580,15 +3658,10 @@ msgstr "Falhou ao ligar para obter informação do servidor: %w"
 msgid "Failed to connect to local daemon: %w"
 msgstr "Falhou ao ligar ao daemon local: %w"
 
-#: cmd/incus/cluster.go:1723
+#: cmd/incus/cluster.go:1730
 #, c-format
 msgid "Failed to connect to target cluster node %q: %w"
 msgstr "Falhou ao ligar a nó de agrupamento alvo %q: %w"
-
-#: cmd/incus/remote.go:408
-#, c-format
-msgid "Failed to create %q: %w"
-msgstr "Falhou ao criar %q: %w"
 
 #: cmd/incus/utils.go:224
 #, c-format
@@ -3600,12 +3673,12 @@ msgstr "Falhou ao criar alias %s: %w"
 msgid "Failed to create backup: %v"
 msgstr "Falhou ao criar salvaguarda: %v"
 
-#: cmd/incus/low_level.go:144 cmd/incus/storage_volume_bitmap.go:118
+#: cmd/incus/low_level.go:145 cmd/incus/storage_volume_bitmap.go:118
 #, c-format
 msgid "Failed to create bitmap: %w"
 msgstr "Falhou ao criar mapa de bits: %w"
 
-#: cmd/incus/remote.go:433
+#: cmd/incus/remote.go:416
 #, c-format
 msgid "Failed to create certificate: %w"
 msgstr "Falhou ao criar certificado: %w"
@@ -3640,12 +3713,12 @@ msgstr "Falhou ao apagar cópia parcial da instância %q no servidor alvo: %s"
 msgid "Failed to delete pre-copy snapshot %q of instance %q: %s"
 msgstr "Falhou ao apagar instantâneo de pré-cópia %q da instância %q: %s"
 
-#: cmd/incus/low_level.go:921 cmd/incus/low_level.go:1004
+#: cmd/incus/low_level.go:882 cmd/incus/low_level.go:965
 #, c-format
 msgid "Failed to delete variable %s:%s: %w"
 msgstr "Falhou ao apagar variável %s:%s: %w"
 
-#: cmd/incus/low_level.go:247
+#: cmd/incus/low_level.go:249
 #, c-format
 msgid "Failed to dump instance memory: %w"
 msgstr "Falhou ao despejar memória de instância: %w"
@@ -3661,7 +3734,7 @@ msgid "Failed to fetch storage volume backup file: %w"
 msgstr ""
 "Falhou ao procurar ficheiro de salvaguarda de volume de armazenamento: %w"
 
-#: cmd/incus/remote.go:440
+#: cmd/incus/remote.go:428
 #, c-format
 msgid "Failed to find project: %w"
 msgstr "Falhou ao encontrar projeto: %w"
@@ -3671,17 +3744,17 @@ msgstr "Falhou ao encontrar projeto: %w"
 msgid "Failed to get bitmap: %w"
 msgstr "Falhou ao obter mapa de bits: %w"
 
-#: cmd/incus/low_level.go:638 cmd/incus/low_level.go:663
+#: cmd/incus/low_level.go:599 cmd/incus/low_level.go:624
 #, c-format
 msgid "Failed to get instance UEFI variable: %w"
 msgstr "Falhou ao obter variável UEFI da instância: %w"
 
-#: cmd/incus/low_level.go:775
+#: cmd/incus/low_level.go:736
 #, c-format
 msgid "Failed to get instance UEFI variables: %w"
 msgstr "Falhou ao variáveis UEFI da instância: %w"
 
-#: cmd/incus/cluster.go:1818 cmd/incus/cluster.go:1823
+#: cmd/incus/cluster.go:1825 cmd/incus/cluster.go:1830
 #, c-format
 msgid "Failed to join cluster: %w"
 msgstr "Falhou ao juntar a agrupamento: %w"
@@ -3691,7 +3764,7 @@ msgstr "Falhou ao juntar a agrupamento: %w"
 msgid "Failed to list bitmaps: %w"
 msgstr "Falhou ao listar mapa de bits: %w"
 
-#: cmd/incus/low_level.go:313 cmd/incus/port_forward.go:114
+#: cmd/incus/low_level.go:315 cmd/incus/port_forward.go:114
 #: cmd/incus/storage_volume.go:2663 cmd/incus/utils.go:628
 #, c-format
 msgid "Failed to listen for connection: %w"
@@ -3707,18 +3780,18 @@ msgstr "Falhou ao carregar configuração: %s"
 msgid "Failed to open input file %q: %w"
 msgstr "Falhou ao abrir ficheiro de entrada %q: %w"
 
-#: cmd/incus/file.go:793 cmd/incus/storage_volume_file.go:885
-#: cmd/incus/utils_sftp.go:460
+#: cmd/incus/file.go:938 cmd/incus/storage_volume_file.go:1058
+#: cmd/incus/utils_sftp.go:517
 #, c-format
 msgid "Failed to open source file %q: %v"
 msgstr "Falhou ao abrir ficheiro fonte %q: %v"
 
-#: cmd/incus/utils_sftp.go:142
+#: cmd/incus/utils_sftp.go:192
 #, c-format
 msgid "Failed to open target file %q: %w"
 msgstr "Falhou ao abrir ficheiro alvo %q: %w"
 
-#: cmd/incus/low_level.go:1093
+#: cmd/incus/low_level.go:1054
 #, c-format
 msgid "Failed to parse PEM certificate: %w"
 msgstr "Falhou ao analisar certificado PEM: %w"
@@ -3728,7 +3801,7 @@ msgstr "Falhou ao analisar certificado PEM: %w"
 msgid "Failed to parse dump response: %w"
 msgstr "Falhou ao analisar resposta de despejo: %w"
 
-#: cmd/incus/low_level.go:1134
+#: cmd/incus/low_level.go:1095
 msgid "Failed to parse input file as either PEM or DER certificate"
 msgstr ""
 "Falhou ao analisar ficheiro de entrada seja como certificado PEM ou DER"
@@ -3738,7 +3811,7 @@ msgstr ""
 msgid "Failed to parse the preseed: %w"
 msgstr "Falhou ao analisar o preseed: %w"
 
-#: cmd/incus/low_level.go:934
+#: cmd/incus/low_level.go:895
 #, c-format
 msgid "Failed to parse variable %s:%s: %w"
 msgstr "Falhou ao analisar variável %s:%s: %w"
@@ -3753,7 +3826,7 @@ msgstr "Falhou ao ler do ficheiro: %w"
 msgid "Failed to read from stdin: %w"
 msgstr "Falhou ao ler do stdin: %w"
 
-#: cmd/incus/exec.go:252
+#: cmd/incus/exec.go:268
 #, c-format
 msgid "Failed to receive the command output: %w"
 msgstr "Falhou ao receber a saída do comando: %w"
@@ -3779,7 +3852,7 @@ msgstr "Falhou ao renomear ficheiro de exportação: %w"
 msgid "Failed to render the config: %w"
 msgstr "Falhou ao renderizar a configuração: %w"
 
-#: cmd/incus/low_level.go:196
+#: cmd/incus/low_level.go:198
 #, c-format
 msgid "Failed to repair instance: %w"
 msgstr "Falhou ao reparar instância: %w"
@@ -3794,12 +3867,12 @@ msgstr "Falhou ao pedir despejo: %w"
 msgid "Failed to restart instance %q after a failed move: %s"
 msgstr "Falhou ao reiniciar instância %q após um mover falhado: %s"
 
-#: cmd/incus/cluster.go:1687
+#: cmd/incus/cluster.go:1694
 #, c-format
 msgid "Failed to retrieve cluster information: %w"
 msgstr "Falhou ao obter informação do agrupamento: %w"
 
-#: cmd/incus/cluster.go:737
+#: cmd/incus/cluster.go:738
 #, c-format
 msgid "Failed to retrieve current cluster config: %w"
 msgstr "Falhou ao obter configuração do agrupamento atual: %w"
@@ -3807,7 +3880,7 @@ msgstr "Falhou ao obter configuração do agrupamento atual: %w"
 #: cmd/incus/admin_init_dump.go:18 cmd/incus/admin_init_dump.go:26
 #: cmd/incus/admin_init_dump.go:47 cmd/incus/admin_init_dump.go:62
 #: cmd/incus/admin_init_dump.go:78 cmd/incus/admin_init_dump.go:92
-#: cmd/incus/cluster.go:727
+#: cmd/incus/cluster.go:728
 #, c-format
 msgid "Failed to retrieve current server configuration: %w"
 msgstr "Falhou ao obter configuração do servidor atual: %w"
@@ -3822,17 +3895,32 @@ msgstr "Falhou ao obter lista de redes: %w"
 msgid "Failed to retrieve list of storage pools: %w"
 msgstr "Falhou ao obter lista de pools de armazenamento: %w"
 
-#: cmd/incus/low_level.go:569
+#: cmd/incus/low_level.go:530
 #, c-format
 msgid "Failed to set UEFI variable %s:%s: %s"
 msgstr "Falhou ao definir variável UEFI %s:%s: %s"
 
-#: cmd/incus/low_level.go:902
+#: cmd/incus/low_level.go:863
 #, c-format
 msgid "Failed to set UEFI variable %s:%s: %w"
 msgstr "Falhou ao definir variável UEFI %s:%s: %w"
 
-#: cmd/incus/cluster.go:1661
+#: cmd/incus/utils_sftp.go:84 cmd/incus/utils_sftp.go:116
+#, c-format
+msgid "Failed to set mode on %s: %v"
+msgstr "Falhou ao definir modo em %s: %v"
+
+#: cmd/incus/utils_sftp.go:71 cmd/incus/utils_sftp.go:108
+#, c-format
+msgid "Failed to set owner on %s: %v"
+msgstr "Incapaz de definir dono em %s: %v"
+
+#: cmd/incus/utils_sftp.go:129 cmd/incus/utils_sftp.go:138
+#, c-format
+msgid "Failed to set timestamps on %s: %v"
+msgstr "Falhou ao definir marcas temporais em %s: %v"
+
+#: cmd/incus/cluster.go:1668
 #, c-format
 msgid "Failed to setup trust relationship with cluster: %w"
 msgstr "Falhou ao configurar relação de confiança com agrupamento: %w"
@@ -3847,17 +3935,17 @@ msgstr "Falhou ao arrancar instância %q no servidor alvo: %w"
 msgid "Failed to stop instance %q: %w"
 msgstr "Falhou ao parar instância %q: %w"
 
-#: cmd/incus/cluster.go:1389
+#: cmd/incus/cluster.go:1396
 #, c-format
 msgid "Failed to update cluster member state: %w"
 msgstr "Falhou ao atualizar estado de membro de agrupamento: %w"
 
-#: cmd/incus/utils_sftp.go:413 cmd/incus/utils_sftp.go:533
+#: cmd/incus/utils_sftp.go:470 cmd/incus/utils_sftp.go:590
 #, c-format
 msgid "Failed to walk path for %s: %s"
 msgstr "Falhou ao andar caminho para %s: %s"
 
-#: cmd/incus/remote.go:413
+#: cmd/incus/remote.go:402
 #, c-format
 msgid "Failed to write server cert file %q: %w"
 msgstr "Falhou ao escrever ficheiro de certificado de servidor %q: %w"
@@ -3867,11 +3955,11 @@ msgstr "Falhou ao escrever ficheiro de certificado de servidor %q: %w"
 msgid "Failed validation request: %w"
 msgstr "Falhou ao requisitar validação: %w"
 
-#: cmd/incus/cluster.go:149
+#: cmd/incus/cluster.go:150
 msgid "Failure domain"
 msgstr "Domínio de falha"
 
-#: cmd/incus/low_level.go:700
+#: cmd/incus/low_level.go:661
 msgid "Familiar GUID name or GUID if none"
 msgstr "Nome GUID familiar ou GUID se nenhum"
 
@@ -3890,12 +3978,12 @@ msgid "Fetch instance backup file: %w"
 msgstr "Procura ficheiro de salvaguarda de instância: %w"
 
 #: cmd/incus/config_trust.go:381 cmd/incus/image.go:1076
-#: cmd/incus/image_alias.go:185 cmd/incus/low_level.go:1561
+#: cmd/incus/image_alias.go:185 cmd/incus/low_level.go:1522
 msgid "Fingerprint (long)"
 msgstr "Impressão digital (longa)"
 
 #: cmd/incus/config_trust.go:380 cmd/incus/image.go:1075
-#: cmd/incus/image_alias.go:184 cmd/incus/low_level.go:1560
+#: cmd/incus/image_alias.go:184 cmd/incus/low_level.go:1521
 msgid "Fingerprint (short)"
 msgstr "Impressão digital (curta)"
 
@@ -3912,12 +4000,17 @@ msgstr "Data de visto pela primeira vez"
 msgid "Flags"
 msgstr "Bandeiras"
 
-#: cmd/incus/file.go:444 cmd/incus/file.go:674
-#: cmd/incus/storage_volume_file.go:580 cmd/incus/storage_volume_file.go:777
+#: cmd/incus/file.go:123 cmd/incus/file.go:563 cmd/incus/file.go:814
+#: cmd/incus/storage_volume_file.go:119 cmd/incus/storage_volume_file.go:742
+#: cmd/incus/storage_volume_file.go:945
 msgid "Follow command-line symbolic links in source path"
 msgstr "Seguir os links simbólicos de linha de comandos no caminho da fonte"
 
-#: cmd/incus/cluster.go:1309
+#: cmd/incus/file.go:1059 cmd/incus/storage_volume_file.go:451
+msgid "Follow symbolic links"
+msgstr "Seguir os links simbólicos"
+
+#: cmd/incus/cluster.go:1316
 msgid ""
 "Force a particular evacuation action (migrate, live-migrate, refresh-"
 "migrate, stop, stateful-stop or force-stop)"
@@ -3925,11 +4018,11 @@ msgstr ""
 "Força uma ação de evacuação particular (migrate, live-migrate, refresh-"
 "migrate, stop, stateful-stop ou force-stop)"
 
-#: cmd/incus/cluster.go:1341
+#: cmd/incus/cluster.go:1348
 msgid "Force a particular restoration action (only \"skip\" is supported)"
 msgstr "Força uma ação de restauração particular (apenas \"skip\" é suportado)"
 
-#: cmd/incus/file.go:115 cmd/incus/storage_volume_file.go:111
+#: cmd/incus/file.go:234 cmd/incus/storage_volume_file.go:219
 msgid "Force creating files or directories"
 msgstr "Força a criação de ficheiros ou diretórios"
 
@@ -3937,15 +4030,15 @@ msgstr "Força a criação de ficheiros ou diretórios"
 msgid "Force delete the project and everything it contains."
 msgstr "Força apagar o projeto e tudo o que contém."
 
-#: cmd/incus/file.go:276 cmd/incus/storage_volume_file.go:271
+#: cmd/incus/file.go:395 cmd/incus/storage_volume_file.go:379
 msgid "Force deleting files, directories, and subdirectories"
 msgstr "Força o apagar de ficheiros, diretórios e sub-diretórios"
 
-#: cmd/incus/low_level.go:1466
+#: cmd/incus/low_level.go:1427
 msgid "Force overwriting existing ESL"
 msgstr "Forçar sobrescrever de ESL existente"
 
-#: cmd/incus/low_level.go:1351
+#: cmd/incus/low_level.go:1312
 msgid "Force overwriting existing PEM file"
 msgstr "Forçar sobrescrever de ficheiro PEM existente"
 
@@ -3954,11 +4047,11 @@ msgstr "Forçar sobrescrever de ficheiro PEM existente"
 msgid "Force overwriting existing backup file"
 msgstr "Forçar sobrescrever de ficheiro de salvaguarda existente"
 
-#: cmd/incus/exec.go:68
+#: cmd/incus/exec.go:74
 msgid "Force pseudo-terminal allocation"
 msgstr "Força alocação de pseudo-terminal"
 
-#: cmd/incus/cluster.go:608
+#: cmd/incus/cluster.go:609
 msgid "Force removing a member, even if degraded"
 msgstr "Força a remoção de um membro, mesmo que degradado"
 
@@ -3970,11 +4063,11 @@ msgstr "Força a instância a parar"
 msgid "Force the removal of running instances"
 msgstr "Força a remoção de instâncias em execução"
 
-#: cmd/incus/main.go:176
+#: cmd/incus/main.go:181
 msgid "Force using the local unix socket"
 msgstr "Força o usar do socket unix local"
 
-#: cmd/incus/cluster.go:624
+#: cmd/incus/cluster.go:625
 #, c-format
 msgid ""
 "Forcefully removing a server from the cluster should only be done as a last\n"
@@ -4023,7 +4116,7 @@ msgid ""
 "session"
 msgstr "Força uma ligação à consola, mesmo que já haja uma sessão ativa"
 
-#: cmd/incus/low_level.go:607 cmd/incus/low_level.go:822
+#: cmd/incus/low_level.go:568 cmd/incus/low_level.go:783
 msgid "Format (base64|binary|efivarfs|hex|json|yaml)"
 msgstr "Formato (base64|binary|efivarfs|hex|json|yaml)"
 
@@ -4064,7 +4157,7 @@ msgstr "Formato (json|pretty|yaml)"
 msgid "Format (man|md|rest|yaml)"
 msgstr "Formato (man|md|rest|yaml)"
 
-#: cmd/incus/remote.go:1074
+#: cmd/incus/remote.go:1049
 msgid "Format (pem|pfx)"
 msgstr "Formato (pem|pfx)"
 
@@ -4076,7 +4169,7 @@ msgstr ""
 "Formato (table|compact), use sufixo \",noheader\" para desativar cabeçalhos, "
 "ex. compact,header"
 
-#: cmd/incus/low_level.go:225
+#: cmd/incus/low_level.go:227
 msgid ""
 "Format of memory dump (e.g. elf, win-dmp, kdump-zlib, kdump-raw-zlib, ...)"
 msgstr ""
@@ -4139,11 +4232,16 @@ msgstr "Frequência: %vMhz"
 msgid "Frequency: %vMhz (min: %vMhz, max: %vMhz)"
 msgstr "Frequência: %vMhz (min: %vMhz, max: %vMhz)"
 
-#: cmd/incus/utils_sftp.go:627
+#: cmd/incus/utils_sftp.go:684
 msgid "GID"
 msgstr "GID"
 
-#: cmd/incus/remote.go:1293
+#: cmd/incus/utils_sftp.go:787
+#, c-format
+msgid "GID: %d"
+msgstr "GID: %d"
+
+#: cmd/incus/remote.go:1268
 msgid "GLOBAL"
 msgstr "GLOBAL"
 
@@ -4159,19 +4257,19 @@ msgstr "GPUs:"
 msgid "GRANULARITY"
 msgstr "GRANULARIDADE"
 
-#: cmd/incus/low_level.go:688 cmd/incus/low_level.go:699
+#: cmd/incus/low_level.go:649 cmd/incus/low_level.go:660
 msgid "GUID"
 msgstr "GUID"
 
-#: cmd/incus/low_level.go:700
+#: cmd/incus/low_level.go:661
 msgid "GUID NAME"
 msgstr "NOME de GUID"
 
-#: cmd/incus/remote.go:1180
+#: cmd/incus/remote.go:1155
 msgid "Generate a client token derived from the client certificate"
 msgstr "Gera um testemunho de cliente derivado do certificado de cliente"
 
-#: cmd/incus/remote.go:1181
+#: cmd/incus/remote.go:1156
 msgid ""
 "Generate a client trust token derived from the existing client certificate "
 "and private key.\n"
@@ -4227,12 +4325,12 @@ msgstr ""
 msgid "Generate manpages for all commands"
 msgstr "Gera manuais para todos os comandos"
 
-#: cmd/incus/remote.go:899
+#: cmd/incus/remote.go:874
 msgid "Generate the client certificate"
 msgstr "Gera o certificado de cliente"
 
-#: cmd/incus/remote.go:320 cmd/incus/remote.go:636 cmd/incus/remote.go:956
-#: cmd/incus/remote.go:1100 cmd/incus/remote.go:1206
+#: cmd/incus/remote.go:314 cmd/incus/remote.go:625 cmd/incus/remote.go:931
+#: cmd/incus/remote.go:1075 cmd/incus/remote.go:1181
 msgid "Generating a client certificate. This may take a minute..."
 msgstr "A gerar um certificado de cliente. Isto pode demorar um minuto..."
 
@@ -4260,7 +4358,7 @@ msgstr "Obtém informações em tempo de execução em redes"
 msgid "Get the key as a cluster group property"
 msgstr "Obtém a chave como uma propriedade de grupo de agrupamento"
 
-#: cmd/incus/cluster.go:361
+#: cmd/incus/cluster.go:362
 msgid "Get the key as a cluster property"
 msgstr "Obtém a chave como uma propriedade de agrupamento"
 
@@ -4320,7 +4418,7 @@ msgstr "Obtém a chave como uma propriedade de volume de armazenamento"
 msgid "Get the key as an instance property"
 msgstr "Obtém a chave como uma propriedade de instância"
 
-#: cmd/incus/low_level.go:603 cmd/incus/low_level.go:604
+#: cmd/incus/low_level.go:564 cmd/incus/low_level.go:565
 msgid "Get values for UEFI variables"
 msgstr "Obter valores para variáveis UEFI"
 
@@ -4328,7 +4426,7 @@ msgstr "Obter valores para variáveis UEFI"
 msgid "Get values for cluster group configuration keys"
 msgstr "Obtém valores para chaves de configuração de grupo de agrupamento"
 
-#: cmd/incus/cluster.go:358
+#: cmd/incus/cluster.go:359
 msgid "Get values for cluster member configuration keys"
 msgstr "Obtém valores para chaves de configuração de membro de agrupamento"
 
@@ -4431,11 +4529,11 @@ msgstr "Bandeiras Globais"
 msgid "Granularity"
 msgstr "Granularidade"
 
-#: cmd/incus/low_level.go:110 cmd/incus/storage_volume_bitmap.go:73
+#: cmd/incus/low_level.go:111 cmd/incus/storage_volume_bitmap.go:73
 msgid "Granularity of the dirty bitmap in bytes"
 msgstr "Granularidade do mapa de bits em bytes"
 
-#: cmd/incus/exec.go:72
+#: cmd/incus/exec.go:78
 msgid "Group ID to run the command as (default 0)"
 msgstr "ID de grupo para correr o comando como (predefinição 0)"
 
@@ -4509,7 +4607,7 @@ msgstr "INCONSISTENTE"
 msgid "INHERITED"
 msgstr "HERDADO"
 
-#: cmd/incus/low_level.go:704
+#: cmd/incus/low_level.go:665
 msgid "INTERPRETED VALUE"
 msgstr "VALOR INTERPRETADO"
 
@@ -4534,7 +4632,7 @@ msgstr "Endereços IP"
 msgid "IP addresses:"
 msgstr "Endereços IP:"
 
-#: cmd/incus/remote.go:132 cmd/incus/remote.go:1681
+#: cmd/incus/remote.go:133 cmd/incus/remote.go:1647
 msgid "IP/FQDN/URL"
 msgstr "IP/FQDN/URL"
 
@@ -4566,7 +4664,7 @@ msgstr "Endereço uplink IPv6"
 msgid "ISSUE DATE"
 msgstr "DATA DO PROBLEMA"
 
-#: cmd/incus/low_level.go:1562 cmd/incus/low_level.go:1563
+#: cmd/incus/low_level.go:1523 cmd/incus/low_level.go:1524
 msgid "ISSUER"
 msgstr "EMISSOR"
 
@@ -4583,7 +4681,7 @@ msgstr "Se um alias da já existir, apaga e recria-o"
 msgid "If an instance is running, stop it and then rebuild it"
 msgstr "Se uma instância estiver a correr, pára-a e depois recompila-a"
 
-#: cmd/incus/main.go:182
+#: cmd/incus/main.go:187
 msgid ""
 "If the command is valid, explain its parsed arguments instead of running it"
 msgstr ""
@@ -4598,7 +4696,7 @@ msgstr "Se o alias da imagem já existir, apaga e cria um novo"
 msgid "If the snapshot name already exists, delete and create a new one"
 msgstr "Se o nome do instantâneo já existir, apaga e cria um novo"
 
-#: cmd/incus/main.go:611
+#: cmd/incus/main.go:619
 msgid ""
 "If this is your first time running Incus on this machine, you should also "
 "run: incus admin init"
@@ -4623,7 +4721,7 @@ msgstr "Ignorar erros de cópia para ficheiros voláteis"
 msgid "Ignore the instance state"
 msgstr "Ignorar o estado de instância"
 
-#: cmd/incus/low_level.go:1121
+#: cmd/incus/low_level.go:1082
 #, c-format
 msgid "Ignored %s block"
 msgstr "Bloco %s ignorado"
@@ -4665,11 +4763,19 @@ msgstr "Imagem refrescada com sucesso!"
 msgid "Immediately attach to the console"
 msgstr "Anexar imediatamente à consola"
 
-#: cmd/incus/low_level.go:1463 cmd/incus/low_level.go:1464
+#: cmd/incus/low_level.go:1424 cmd/incus/low_level.go:1425
 msgid "Import Secure Boot signatures"
 msgstr "Importar assinaturas de Arranque Seguro"
 
-#: cmd/incus/import.go:33
+#: cmd/incus/import.go:61
+msgid ""
+"Import as a copy, resetting volatile keys like volatile.uuid and MAC "
+"addresses"
+msgstr ""
+"Importar como uma cópia, reiniciando chaves voláteis como volatile.uuid e "
+"endereços MAC"
+
+#: cmd/incus/import.go:34
 msgid "Import backups of instances including their snapshots."
 msgstr "Importa backups de instâncias incluindo seus instantâneos."
 
@@ -4715,7 +4821,7 @@ msgstr ""
 msgid "Import images into the image store"
 msgstr "Importa imagem para a loja de imagens"
 
-#: cmd/incus/import.go:32
+#: cmd/incus/import.go:33
 msgid "Import instance backups"
 msgstr "Importa salvaguardas da instância"
 
@@ -4741,7 +4847,7 @@ msgstr "A importar bucket: %s"
 msgid "Importing custom volume: %s"
 msgstr "A importar volume personalizado: %s"
 
-#: cmd/incus/import.go:92
+#: cmd/incus/import.go:97
 #, c-format
 msgid "Importing instance: %s"
 msgstr "A importar instância: %s"
@@ -4759,7 +4865,7 @@ msgstr "Incluir comandos menos comuns"
 msgid "Incus - Command line client"
 msgstr "Incus - Cliente de linha de comandos"
 
-#: cmd/incus/low_level.go:542
+#: cmd/incus/low_level.go:503
 #, c-format
 msgid "Incus does not know how to dissect %s:%s"
 msgstr "O Incus não sabe como dissecar %s:%s"
@@ -4780,7 +4886,7 @@ msgstr "Dados de entrada"
 msgid "Input data file (\"-\" for stdin)"
 msgstr "Ficheiro de dados de entrada (\"-\" para stdin)"
 
-#: cmd/incus/low_level.go:1138
+#: cmd/incus/low_level.go:1099
 msgid "Input file contains no certificate"
 msgstr "O ficheiro de entrada não contém nenhum certificado"
 
@@ -4806,7 +4912,7 @@ msgstr "Instância desligada para cliente %q"
 msgid "Instance name is: %s"
 msgstr "Nome da instância é: %s"
 
-#: cmd/incus/file.go:1028
+#: cmd/incus/file.go:1232
 msgid "Instance path cannot be used in SSH SFTP listener mode"
 msgstr "O caminho da instância não pode ser usado no modo de escuta SSH SFTP"
 
@@ -4828,20 +4934,20 @@ msgstr ""
 msgid "Instance snapshot name is: %s"
 msgstr "Nome de instantâneo de instância é: %s"
 
-#: cmd/incus/low_level.go:704
+#: cmd/incus/low_level.go:665
 msgid "Interpreted value"
 msgstr "Valor interpretado"
 
-#: cmd/incus/low_level.go:781
+#: cmd/incus/low_level.go:742
 #, c-format
 msgid "Invalid GUID: %s"
 msgstr "GUID inválido: %s"
 
-#: cmd/incus/cluster.go:1515
+#: cmd/incus/cluster.go:1522
 msgid "Invalid IP address or DNS name"
 msgstr "Endereço IP ou nome DNS inválido"
 
-#: cmd/incus/remote.go:275
+#: cmd/incus/remote.go:276
 #, c-format
 msgid "Invalid TLS client keypair: %w"
 msgstr "Par de chaves de cliente TLS inválido: %w"
@@ -4852,7 +4958,7 @@ msgstr "Par de chaves de cliente TLS inválido: %w"
 msgid "Invalid URL %q: %w"
 msgstr "URL inválido %q: %w"
 
-#: cmd/incus/remote.go:473
+#: cmd/incus/remote.go:461
 #, c-format
 msgid "Invalid URL scheme \"%s\" in \"%s\""
 msgstr "Esquema de URL inválido \"%s\" em \"%s\""
@@ -4882,12 +4988,12 @@ msgstr "Valor booleano inválido: %s"
 msgid "Invalid certificate"
 msgstr "Certificado inválido"
 
-#: cmd/incus/remote.go:1090
+#: cmd/incus/remote.go:1065
 #, c-format
 msgid "Invalid certificate format %q"
 msgstr "Formato de certificado inválido %q"
 
-#: cmd/incus/cluster.go:1764
+#: cmd/incus/cluster.go:1771
 #, c-format
 msgid "Invalid cluster join token: %w"
 msgstr "Testemunho de junção a agrupamento inválido: %w"
@@ -4918,7 +5024,7 @@ msgstr "Data de validade inválida: %w"
 msgid "Invalid format %q"
 msgstr "Formato inválido %q"
 
-#: cmd/incus/low_level.go:658 cmd/incus/low_level.go:949
+#: cmd/incus/low_level.go:619 cmd/incus/low_level.go:910
 #: cmd/incus/monitor.go:78
 #, c-format
 msgid "Invalid format: %s"
@@ -4933,7 +5039,7 @@ msgstr "Imagem de impressão digital inválida %q"
 msgid "Invalid input, please enter a positive number"
 msgstr "Entrada inválida, por favor insira um número positivo"
 
-#: cmd/incus/cluster.go:1555
+#: cmd/incus/cluster.go:1562
 #, c-format
 msgid "Invalid join token: %w"
 msgstr "Testemunho de junção inválido: %w"
@@ -4971,7 +5077,7 @@ msgstr "Tipo de peer inválido"
 msgid "Invalid port %q"
 msgstr "Porto inválido %q"
 
-#: cmd/incus/remote.go:608
+#: cmd/incus/remote.go:597
 #, c-format
 msgid "Invalid protocol: %s"
 msgstr "Protocolo inválido: %s"
@@ -4989,7 +5095,7 @@ msgstr "Tipo de ordenação inválido fornecido"
 msgid "Invalid subnet %q for network %q: %w"
 msgstr "Sub-rede %q inválida para rede %q: %w"
 
-#: cmd/incus/file.go:147 cmd/incus/storage_volume_file.go:144
+#: cmd/incus/file.go:266 cmd/incus/storage_volume_file.go:252
 #, c-format
 msgid "Invalid type %q"
 msgstr "Tipo inválido %q"
@@ -5013,19 +5119,19 @@ msgstr "IsSM: %s (%s)"
 msgid "Issue date"
 msgstr "Data de emissão"
 
-#: cmd/incus/low_level.go:1563
+#: cmd/incus/low_level.go:1524
 msgid "Issuer (long, for certificates)"
 msgstr "Emissor (longo, para certificados)"
 
-#: cmd/incus/low_level.go:1562
+#: cmd/incus/low_level.go:1523
 msgid "Issuer (short, for certificates)"
 msgstr "Emissor (curto, para certificados)"
 
-#: cmd/incus/cluster.go:889 cmd/incus/cluster.go:890
+#: cmd/incus/cluster.go:890 cmd/incus/cluster.go:891
 msgid "Join an existing server to a cluster"
 msgstr "Juntar um servidor existente a um agrupamento"
 
-#: cmd/incus/cluster.go:1546
+#: cmd/incus/cluster.go:1553
 msgid "Joining an existing cluster requires root privileges"
 msgstr "A adesão a um agrupamento existente requer privilégios de root"
 
@@ -5033,7 +5139,7 @@ msgstr "A adesão a um agrupamento existente requer privilégios de root"
 msgid "Keep the image up to date after initial copy"
 msgstr "Manter a imagem atualizada após a cópia inicial"
 
-#: cmd/incus/remote.go:1787 cmd/incus/remote.go:1791
+#: cmd/incus/remote.go:1753 cmd/incus/remote.go:1757
 msgid "Keepalive timeouts must be positive integers"
 msgstr "Os tempos limite de manter vivo têm de ser inteiros positivos"
 
@@ -5113,11 +5219,11 @@ msgstr "Velocidade do Link: %dMbit/s (%s duplex)"
 msgid "List DHCP leases"
 msgstr "Listar leases do DHCP"
 
-#: cmd/incus/low_level.go:1556 cmd/incus/low_level.go:1557
+#: cmd/incus/low_level.go:1517 cmd/incus/low_level.go:1518
 msgid "List Secure Boot signatures"
 msgstr "Lista assinaturas de Arranque Seguro"
 
-#: cmd/incus/low_level.go:694 cmd/incus/low_level.go:695
+#: cmd/incus/low_level.go:655 cmd/incus/low_level.go:656
 msgid "List UEFI GUIDs and variables"
 msgstr "Listar GUIDs e variáveis de UEFI"
 
@@ -5133,7 +5239,7 @@ msgstr "Lista aliases"
 msgid "List all active certificate add tokens"
 msgstr "Lista todos os testemunhos de adição de certificado ativos"
 
-#: cmd/incus/cluster.go:1016 cmd/incus/cluster.go:1017
+#: cmd/incus/cluster.go:1017 cmd/incus/cluster.go:1018
 msgid "List all active cluster member join tokens"
 msgstr "Lista todos os testemunhos ativos de junção de membros de agrupamento"
 
@@ -5141,7 +5247,7 @@ msgstr "Lista todos os testemunhos ativos de junção de membros de agrupamento"
 msgid "List all the cluster groups"
 msgstr "Lista todos os grupos de agrupamento"
 
-#: cmd/incus/cluster.go:141 cmd/incus/cluster.go:142
+#: cmd/incus/cluster.go:142 cmd/incus/cluster.go:143
 msgid "List all the cluster members"
 msgstr "Lista todos os membros do agrupamento"
 
@@ -5212,11 +5318,11 @@ msgstr "Lista pools de armazenamento disponíveis"
 msgid "List background operations"
 msgstr "Lista operações nos bastidores"
 
-#: cmd/incus/storage_volume_file.go:333 cmd/incus/storage_volume_file.go:334
+#: cmd/incus/storage_volume_file.go:495 cmd/incus/storage_volume_file.go:496
 msgid "List files in custom volumes"
 msgstr "Lista ficheiros em volumes personalizados"
 
-#: cmd/incus/file.go:899 cmd/incus/file.go:900
+#: cmd/incus/file.go:1103 cmd/incus/file.go:1104
 msgid "List files in instances"
 msgstr "Lista ficheiros em instâncias"
 
@@ -5452,11 +5558,11 @@ msgstr ""
 "  - \"type=custom content_type=block\" irá listar todos os volumes de "
 "armazenamento de bloco personalizados"
 
-#: cmd/incus/remote.go:1265
+#: cmd/incus/remote.go:1240
 msgid "List the available remotes"
 msgstr "Lista os remotos disponíveis"
 
-#: cmd/incus/remote.go:1266
+#: cmd/incus/remote.go:1241
 msgid ""
 "List the available remotes\n"
 "\n"
@@ -5573,11 +5679,11 @@ msgstr ""
 msgid "Low-level cluster administration commands"
 msgstr "Comandos de baixo nível de administração de agrupamento"
 
-#: cmd/incus/low_level.go:45
+#: cmd/incus/low_level.go:46
 msgid "Low-level commands"
 msgstr "Comandos de baixo nível"
 
-#: cmd/incus/low_level.go:46
+#: cmd/incus/low_level.go:47
 msgid "Low-level commands for instances"
 msgstr "Comandos de baixo nível para instâncias"
 
@@ -5625,7 +5731,7 @@ msgstr "UTILIZAÇÃO DE MEMÓRIA%"
 msgid "MEMBERS"
 msgstr "MEMBROS"
 
-#: cmd/incus/cluster.go:152
+#: cmd/incus/cluster.go:153
 msgid "MESSAGE"
 msgstr "MENSAGEM"
 
@@ -5637,11 +5743,11 @@ msgstr "Frequência MII"
 msgid "MII state"
 msgstr "Estado MII"
 
-#: cmd/incus/utils_sftp.go:625
+#: cmd/incus/utils_sftp.go:682
 msgid "MODE"
 msgstr "MODO"
 
-#: cmd/incus/utils_sftp.go:628
+#: cmd/incus/utils_sftp.go:685
 msgid "MODIFIED"
 msgstr "MODIFICADO"
 
@@ -5654,7 +5760,7 @@ msgstr "MTU"
 msgid "MTU: %d"
 msgstr "MTU: %d"
 
-#: cmd/incus/remote.go:160
+#: cmd/incus/remote.go:161
 msgid "Maintain remote connection for faster commands"
 msgstr "Mantém ligação remota para comandos mais rápidos"
 
@@ -5666,11 +5772,11 @@ msgstr "Torna a imagem pública"
 msgid "Make the image public"
 msgstr "Torna a imagem pública"
 
-#: cmd/incus/low_level.go:397 cmd/incus/low_level.go:398
+#: cmd/incus/low_level.go:358 cmd/incus/low_level.go:359
 msgid "Manage NVRAM on virtual machines"
 msgstr "Gerir NVRAM em máquinas virtuais"
 
-#: cmd/incus/low_level.go:1049 cmd/incus/low_level.go:1050
+#: cmd/incus/low_level.go:1010 cmd/incus/low_level.go:1011
 msgid "Manage Secure Boot on virtual machines"
 msgstr "Gerir Arranque Seguro em máquinas virtuais"
 
@@ -5686,7 +5792,7 @@ msgstr "Gerir predefinições dos clientes"
 msgid "Manage cluster groups"
 msgstr "Gerir grupos de agrupamento"
 
-#: cmd/incus/cluster.go:44 cmd/incus/cluster.go:45
+#: cmd/incus/cluster.go:45 cmd/incus/cluster.go:46
 msgid "Manage cluster members"
 msgstr "Gerir membros de agrupamentos"
 
@@ -5702,7 +5808,7 @@ msgstr "Gerir aliases de comando"
 msgid "Manage devices"
 msgstr "Gerir dispositivos"
 
-#: cmd/incus/low_level.go:77 cmd/incus/low_level.go:78
+#: cmd/incus/low_level.go:78 cmd/incus/low_level.go:79
 msgid "Manage dirty bitmaps on virtual machines"
 msgstr "Gerir mapas de bits sujos em máquinas virtuais"
 
@@ -5889,7 +5995,7 @@ msgstr ""
 "A menos que especificado por um prefixo, todas as operações de volume afetam "
 "volumes \"custom\" (criados pelo utilizador)."
 
-#: cmd/incus/remote.go:55 cmd/incus/remote.go:56
+#: cmd/incus/remote.go:56 cmd/incus/remote.go:57
 msgid "Manage the list of remote servers"
 msgstr "Gerir a lista de servidores remotos"
 
@@ -5901,7 +6007,7 @@ msgstr "Gerir clientes de confiança"
 msgid "Manage warnings"
 msgstr "Gerir avisos"
 
-#: cmd/incus/remote.go:900
+#: cmd/incus/remote.go:875
 msgid ""
 "Manually trigger the generation of a client certificate\n"
 "\n"
@@ -5938,17 +6044,17 @@ msgstr "Membro %q já tem função %q"
 msgid "Member %q does not have role %q"
 msgstr "Membro %q não tem função %q"
 
-#: cmd/incus/cluster.go:996
+#: cmd/incus/cluster.go:997
 #, c-format
 msgid "Member %s join token:"
 msgstr "Testemunho de junção do membro %s:"
 
-#: cmd/incus/cluster.go:673
+#: cmd/incus/cluster.go:674
 #, c-format
 msgid "Member %s removed"
 msgstr "Membro %s removido"
 
-#: cmd/incus/cluster.go:583
+#: cmd/incus/cluster.go:584
 #, c-format
 msgid "Member %s renamed to %s"
 msgstr "Membro %s renomeado para %s"
@@ -5982,7 +6088,7 @@ msgstr "Utilização de memória:"
 msgid "Memory:"
 msgstr "Memória:"
 
-#: cmd/incus/cluster.go:152
+#: cmd/incus/cluster.go:153
 msgid "Message"
 msgstr "Mensagem"
 
@@ -6011,13 +6117,19 @@ msgstr ""
 msgid "Minimum size is 1GiB"
 msgstr "Tamanho mínimo é 1GiB"
 
-#: cmd/incus/file.go:721
+#: cmd/incus/file.go:619 cmd/incus/file.go:664 cmd/incus/file.go:865
+#: cmd/incus/storage_volume_file.go:814
 msgid "Missing target directory"
 msgstr "Directório alvo em falta"
 
-#: cmd/incus/network.go:946 cmd/incus/utils_sftp.go:625
+#: cmd/incus/network.go:946 cmd/incus/utils_sftp.go:682
 msgid "Mode"
 msgstr "Modo"
+
+#: cmd/incus/utils_sftp.go:785
+#, c-format
+msgid "Mode: %s"
+msgstr "Modo: %s"
 
 #: cmd/incus/info.go:289
 #, c-format
@@ -6029,9 +6141,14 @@ msgstr "Modelo: %s"
 msgid "Model: %v"
 msgstr "Modelo: %v"
 
-#: cmd/incus/utils_sftp.go:628
+#: cmd/incus/utils_sftp.go:685
 msgid "Modification date"
 msgstr "Data de modificação"
+
+#: cmd/incus/utils_sftp.go:794
+#, c-format
+msgid "Modified: %s"
+msgstr "Modificado: %s"
 
 #: cmd/incus/monitor.go:37
 msgid "Monitor a local or remote server"
@@ -6052,11 +6169,11 @@ msgid "More than one device matches, specify the device name"
 msgstr ""
 "Mais do que um dispositivo corresponde, especifique o nome do dispositivo"
 
-#: cmd/incus/file.go:489
+#: cmd/incus/file.go:601
 msgid "More than one file to download, but target is not a directory"
 msgstr "Mais de um ficheiro para descarregar, mas o alvo não é um diretório"
 
-#: cmd/incus/low_level.go:848 cmd/incus/low_level.go:991
+#: cmd/incus/low_level.go:809 cmd/incus/low_level.go:952
 msgid ""
 "More than one variable was passed but the server is missing the required "
 "\"instance_nvram_bulk_update\" API extension"
@@ -6064,11 +6181,11 @@ msgstr ""
 "Foi passada mais do que uma variável mas no servidor está a faltar a "
 "extensão de API necessária \"instance_nvram_bulk_update\""
 
-#: cmd/incus/storage_volume_file.go:391
+#: cmd/incus/storage_volume_file.go:553
 msgid "Mount files from custom storage volumes"
 msgstr "Montar ficheiros de volumes de armazenamento personalizados"
 
-#: cmd/incus/storage_volume_file.go:392
+#: cmd/incus/storage_volume_file.go:554
 msgid ""
 "Mount files from custom storage volumes.\n"
 "If no target path is provided, start an SSH SFTP listener instead."
@@ -6077,11 +6194,11 @@ msgstr ""
 "Se nenhum caminho alvo for fornecido, arranca uma escuta SSH SFTP em vez "
 "disso."
 
-#: cmd/incus/file.go:957
+#: cmd/incus/file.go:1161
 msgid "Mount files from instances"
 msgstr "Monta ficheiros de instâncias"
 
-#: cmd/incus/file.go:958
+#: cmd/incus/file.go:1162
 msgid ""
 "Mount files from instances.\n"
 "If no target path is provided, start an SSH SFTP listener instead."
@@ -6146,29 +6263,29 @@ msgstr "A mover o volume de armazenamento: %s"
 
 #: cmd/incus/network_forward.go:892 cmd/incus/network_load_balancer.go:1019
 msgid "Multiple ports match. Use --force to remove them all"
-msgstr "Múltiplos portos correspondem. Use --force para removê-los a todos"
+msgstr "Múltiplos portos correspondem. Use --force para remove-los a todos"
 
 #: cmd/incus/network_acl.go:1025
 msgid "Multiple rules match. Use --force to remove them all"
-msgstr "Múltiplas regras correspondem. Use --force para removê-las a todas"
+msgstr "Múltiplas regras correspondem. Use --force para remove-las a todas"
 
 #: cmd/incus/image.go:738
 msgid "Must run as root to import from directory"
 msgstr "Tem de correr como root para importar do diretório"
 
-#: cmd/incus/cluster.go:145 cmd/incus/cluster.go:1020
+#: cmd/incus/cluster.go:146 cmd/incus/cluster.go:1021
 #: cmd/incus/cluster_group.go:416 cmd/incus/config_device.go:318
 #: cmd/incus/config_trust.go:377 cmd/incus/config_trust.go:492
 #: cmd/incus/list.go:106 cmd/incus/network.go:1032 cmd/incus/network_acl.go:106
 #: cmd/incus/network_address_set.go:102 cmd/incus/network_integration.go:389
 #: cmd/incus/network_peer.go:88 cmd/incus/network_zone.go:99
 #: cmd/incus/network_zone.go:742 cmd/incus/profile.go:690
-#: cmd/incus/project.go:500 cmd/incus/remote.go:1287 cmd/incus/snapshot.go:317
+#: cmd/incus/project.go:500 cmd/incus/remote.go:1262 cmd/incus/snapshot.go:317
 #: cmd/incus/storage.go:639 cmd/incus/storage_bucket.go:440
 #: cmd/incus/storage_bucket.go:757 cmd/incus/storage_volume.go:1590
 #: cmd/incus/storage_volume_bitmap.go:212
 #: cmd/incus/storage_volume_snapshot.go:320 cmd/incus/top.go:44
-#: cmd/incus/utils_sftp.go:622
+#: cmd/incus/utils_sftp.go:679
 msgid "NAME"
 msgstr "NOME"
 
@@ -6180,11 +6297,11 @@ msgstr "NAT"
 msgid "NBD access to a block storage volume"
 msgstr "Acesso NBD a volume de armazenamento de bloco"
 
-#: cmd/incus/low_level.go:270
+#: cmd/incus/low_level.go:272
 msgid "NBD access to a virtual machine's root and dependent disks"
 msgstr "Acesso NBD a raiz e discos dependentes de uma máquina virtual"
 
-#: cmd/incus/low_level.go:271
+#: cmd/incus/low_level.go:273
 msgid ""
 "NBD access to a virtual machine's root and dependent disks\n"
 "\n"
@@ -6200,22 +6317,22 @@ msgstr ""
 "após o seu\n"
 "nome de dispositivo Incus."
 
-#: cmd/incus/low_level.go:336 cmd/incus/storage_volume.go:2678
+#: cmd/incus/utils.go:1006
 #, c-format
 msgid "NBD client connected %q"
 msgstr "Cliente NBD ligado %q"
 
-#: cmd/incus/low_level.go:337 cmd/incus/storage_volume.go:2679
+#: cmd/incus/utils.go:1007
 #, c-format
 msgid "NBD client disconnected %q"
 msgstr "Cliente NBD desligado %q"
 
-#: cmd/incus/low_level.go:353 cmd/incus/storage_volume.go:2684
+#: cmd/incus/utils.go:1012
 #, c-format
 msgid "NBD connection failed: %v"
 msgstr "Ligação NBD falhou: %v"
 
-#: cmd/incus/low_level.go:318 cmd/incus/storage_volume.go:2668
+#: cmd/incus/low_level.go:320 cmd/incus/storage_volume.go:2668
 #, c-format
 msgid "NBD listening on %v"
 msgstr "NBD a escutar em %v"
@@ -6268,20 +6385,20 @@ msgstr "Informação da NVIDIA:"
 msgid "NVRM Version: %v"
 msgstr "Versão NVRM: %v"
 
-#: cmd/incus/cluster.go:1020 cmd/incus/cluster_group.go:416
+#: cmd/incus/cluster.go:1021 cmd/incus/cluster_group.go:416
 #: cmd/incus/config_device.go:318 cmd/incus/config_trust.go:377
 #: cmd/incus/config_trust.go:492 cmd/incus/info.go:880 cmd/incus/info.go:931
 #: cmd/incus/list.go:106 cmd/incus/network.go:1032 cmd/incus/network_acl.go:106
 #: cmd/incus/network_address_set.go:102 cmd/incus/network_integration.go:389
 #: cmd/incus/network_peer.go:88 cmd/incus/network_zone.go:99
 #: cmd/incus/network_zone.go:742 cmd/incus/profile.go:690
-#: cmd/incus/project.go:500 cmd/incus/remote.go:1287 cmd/incus/snapshot.go:317
+#: cmd/incus/project.go:500 cmd/incus/remote.go:1262 cmd/incus/snapshot.go:317
 #: cmd/incus/storage.go:639 cmd/incus/storage_bucket.go:440
 #: cmd/incus/storage_bucket.go:757 cmd/incus/storage_volume.go:1496
 #: cmd/incus/storage_volume.go:1546 cmd/incus/storage_volume.go:1590
 #: cmd/incus/storage_volume_bitmap.go:212
 #: cmd/incus/storage_volume_snapshot.go:320 cmd/incus/top.go:44
-#: cmd/incus/utils_sftp.go:622
+#: cmd/incus/utils_sftp.go:679
 msgid "Name"
 msgstr "Nome"
 
@@ -6319,7 +6436,7 @@ msgstr "Nome da interface de ponte ou de máquina existente:"
 msgid "Name of the new storage pool"
 msgstr "Nome da nova pool de armazenamento"
 
-#: cmd/incus/remote.go:199
+#: cmd/incus/remote.go:200
 msgid "Name of the project to use for this remote:"
 msgstr "Nome do projeto a usar para este remoto:"
 
@@ -6342,7 +6459,7 @@ msgid "Name of the storage pool:"
 msgstr "Nome da pool de armazenamento:"
 
 #: cmd/incus/info.go:672 cmd/incus/network.go:913
-#: cmd/incus/storage_volume.go:1436
+#: cmd/incus/storage_volume.go:1436 cmd/incus/utils_sftp.go:772
 #, c-format
 msgid "Name: %s"
 msgstr "Nome: %s"
@@ -6511,8 +6628,9 @@ msgstr "Registo de zona de rede %s criado"
 msgid "Network zone record %s deleted"
 msgstr "Registo de zona de rede %s apagado"
 
-#: cmd/incus/file.go:443 cmd/incus/file.go:673
-#: cmd/incus/storage_volume_file.go:579 cmd/incus/storage_volume_file.go:776
+#: cmd/incus/file.go:122 cmd/incus/file.go:562 cmd/incus/file.go:813
+#: cmd/incus/storage_volume_file.go:118 cmd/incus/storage_volume_file.go:741
+#: cmd/incus/storage_volume_file.go:944
 msgid "Never follow symbolic links in source path"
 msgstr "Nunca seguir os links simbólicos no caminho da fonte"
 
@@ -6524,7 +6642,7 @@ msgstr "Novo alias para definir no alvo (pode ser passado várias vezes)"
 msgid "New aliases to add to the image (may be passed multiple times)"
 msgstr "Novos aliases para adicionar à imagem (pode ser passado várias vezes)"
 
-#: cmd/incus/copy.go:61 cmd/incus/create.go:64 cmd/incus/import.go:56
+#: cmd/incus/copy.go:61 cmd/incus/create.go:64 cmd/incus/import.go:60
 #: cmd/incus/move.go:63
 msgid ""
 "New key/value to apply to a specific device (may be passed multiple times)"
@@ -6543,12 +6661,12 @@ msgid "No certificate add token for member %s on remote: %s"
 msgstr ""
 "Nenhum testemunho de adição de certificado para membro %s em remoto: %s"
 
-#: cmd/incus/cluster.go:1177
+#: cmd/incus/cluster.go:1178
 #, c-format
 msgid "No cluster join token for member %s on remote: %s"
 msgstr "Nenhum testemunho de adesão a agrupamento para membro %s em remoto: %s"
 
-#: cmd/incus/utils.go:967
+#: cmd/incus/utils.go:978
 msgid "No configuration directory available, an address must be specified"
 msgstr ""
 "Nenhum diretório de configuração disponível, tem de ser especificado um "
@@ -6586,7 +6704,7 @@ msgstr "Nenhuma imagem correspondente encontrada"
 msgid "No matching instance found"
 msgstr "Nenhuma instância correspondente encontrada"
 
-#: cmd/incus/cluster.go:233
+#: cmd/incus/cluster.go:234
 msgid "No matching member found"
 msgstr "Nenhum membro correspondente encontrado"
 
@@ -6614,7 +6732,7 @@ msgstr "Nenhuma regra(s) correspondente encontrada"
 msgid "No matching storage pool found"
 msgstr "Nenhum pool de armazenamento correspondente encontrado"
 
-#: cmd/incus/low_level.go:1819
+#: cmd/incus/low_level.go:1780
 msgid "No signature matches"
 msgstr "Nenhuma assinatura corresponde"
 
@@ -6682,11 +6800,11 @@ msgstr "Versão do SO"
 msgid "OVN:"
 msgstr "OVN:"
 
-#: cmd/incus/low_level.go:1564
+#: cmd/incus/low_level.go:1525
 msgid "OWNER GUID"
 msgstr "GUID DO DONO"
 
-#: cmd/incus/low_level.go:1565
+#: cmd/incus/low_level.go:1526
 msgid "OWNER GUID NAME"
 msgstr "NOME de GUID do DONO"
 
@@ -6698,7 +6816,7 @@ msgstr "Um ou mais endereços fornecidos não está atualmente no conjunto"
 msgid "Only \"custom\" volumes can be rebuilt"
 msgstr "Apenas volumes \"personalizados\" podem ser reconstruidos"
 
-#: cmd/incus/remote.go:594
+#: cmd/incus/remote.go:583
 msgid "Only https URLs are supported for oci and simplestreams"
 msgstr "Apenas URLs https são suportados para oci e simplestreams"
 
@@ -6710,7 +6828,7 @@ msgstr "Apenas https:// é suportado para importação de imagem remota"
 msgid "Only managed networks can be modified"
 msgstr "Apenas redes geridas podem ser modificadas"
 
-#: cmd/incus/low_level.go:1253 cmd/incus/low_level.go:1517
+#: cmd/incus/low_level.go:1214 cmd/incus/low_level.go:1478
 #, c-format
 msgid "Only one PK certificate can be enrolled; got %d"
 msgstr "Apenas um certificado PK pode ser matriculado; obtido %d"
@@ -6722,11 +6840,11 @@ msgstr ""
 "Apenas um de --storage-create-device ou ---storage-create-loop pode ser "
 "especificado"
 
-#: cmd/incus/low_level.go:1721
+#: cmd/incus/low_level.go:1682
 msgid "Only remove signatures of the given type"
 msgstr "Apenas remove assinaturas do tipo fornecido"
 
-#: cmd/incus/low_level.go:1720
+#: cmd/incus/low_level.go:1681
 msgid "Only remove signatures owned by the given owner"
 msgstr "Apenas remove assinaturas que são propriedade do dono fornecido"
 
@@ -6747,19 +6865,19 @@ msgstr "Operação %s apagada"
 msgid "Optimized Storage"
 msgstr "Armazenamento Otimizado"
 
-#: cmd/incus/main.go:177
+#: cmd/incus/main.go:182
 msgid "Override the source project"
 msgstr "Sobrepor o projeto fonte"
 
-#: cmd/incus/exec.go:67
+#: cmd/incus/exec.go:73
 msgid "Override the terminal mode (auto, interactive or non-interactive)"
 msgstr "Sobrepor o modo do terminal (auto, interativo ou não interativo)"
 
-#: cmd/incus/low_level.go:1564
+#: cmd/incus/low_level.go:1525
 msgid "Owner GUID"
 msgstr "GUID do dono"
 
-#: cmd/incus/low_level.go:1565
+#: cmd/incus/low_level.go:1526
 msgid "Owner familiar GUID name or GUID if none"
 msgstr "Nome GUID familiar do dono ou GUID se nenhum"
 
@@ -6821,11 +6939,11 @@ msgstr "PROJETO"
 msgid "PROJECTS"
 msgstr "PROJETOS"
 
-#: cmd/incus/remote.go:1289
+#: cmd/incus/remote.go:1264
 msgid "PROTOCOL"
 msgstr "PROTOCOLO"
 
-#: cmd/incus/image.go:1079 cmd/incus/remote.go:1291
+#: cmd/incus/image.go:1079 cmd/incus/remote.go:1266
 msgid "PUBLIC"
 msgstr "PÚBLICO"
 
@@ -6841,8 +6959,8 @@ msgstr "Pacotes enviados"
 msgid "Partitions:"
 msgstr "Partições:"
 
-#: cmd/incus/main.go:577 cmd/incus/remote.go:232 cmd/incus/remote.go:948
-#: cmd/incus/remote.go:1139
+#: cmd/incus/main.go:585 cmd/incus/remote.go:233 cmd/incus/remote.go:923
+#: cmd/incus/remote.go:1114
 #, c-format
 msgid "Password for %s: "
 msgstr "Palavra passe para %s : "
@@ -6852,7 +6970,7 @@ msgstr "Palavra passe para %s : "
 msgid "Password rejected for %q"
 msgstr "Palavra passe rejeitada para %q"
 
-#: cmd/incus/cluster.go:1749
+#: cmd/incus/cluster.go:1756
 #, c-format
 msgid "Path %s doesn't exist"
 msgstr "Caminho %s não existe"
@@ -6865,11 +6983,11 @@ msgstr "Caminho para diretório UI de web local"
 msgid "Path to the existing block device:"
 msgstr "Caminho para o dispositivo de bloco existente:"
 
-#: cmd/incus/remote.go:908
+#: cmd/incus/remote.go:883
 msgid "Path to the generated TLS client certificate"
 msgstr "Caminho para o certificado de cliente TLS gerado"
 
-#: cmd/incus/remote.go:909
+#: cmd/incus/remote.go:884
 msgid "Path to the generated TLS client key"
 msgstr "Caminho para a chave de cliente TLS gerada"
 
@@ -6893,7 +7011,7 @@ msgstr "Executa uma cópia incremental"
 msgid "Please create those missing entries and then hit ENTER:"
 msgstr "Por favor crie as entradas em falta e depois clique em ENTER:"
 
-#: cmd/incus/remote.go:342
+#: cmd/incus/remote.go:336
 msgid ""
 "Please provide alternate server addresses separated with commas (empty to "
 "abort):"
@@ -6901,11 +7019,11 @@ msgstr ""
 "Por favor forneça endereços de servidor alternativo separados por vírgulas "
 "(vazio para abortar):"
 
-#: cmd/incus/cluster.go:1562
+#: cmd/incus/cluster.go:1569
 msgid "Please provide join token:"
 msgstr "Por favor forneça testemunho de adesão:"
 
-#: cmd/incus/remote.go:719
+#: cmd/incus/remote.go:708
 msgid "Please type 'y', 'n' or the fingerprint:"
 msgstr "Por favor digite 's', 'n' ou a impressão digital:"
 
@@ -6954,8 +7072,9 @@ msgstr ""
 "Modo pré-seed, espera configuração YAML a partir do ficheiro fornecido ou do "
 "stdin"
 
-#: cmd/incus/file.go:441 cmd/incus/file.go:671
-#: cmd/incus/storage_volume_file.go:577 cmd/incus/storage_volume_file.go:774
+#: cmd/incus/file.go:120 cmd/incus/file.go:560 cmd/incus/file.go:811
+#: cmd/incus/storage_volume_file.go:116 cmd/incus/storage_volume_file.go:739
+#: cmd/incus/storage_volume_file.go:942
 msgid "Preserve ownership, timestamps and mode (implies --recursive)"
 msgstr "Preserva o dono, marcas temporais e modo (implica --recursive)"
 
@@ -6975,11 +7094,11 @@ msgstr "Pressione CTRL-C para sair"
 msgid "Press ctrl+c to finish"
 msgstr "Pressione ctrl+c para terminar"
 
-#: cmd/incus/cluster.go:857 cmd/incus/cluster_group.go:370
+#: cmd/incus/cluster.go:858 cmd/incus/cluster_group.go:370
 #: cmd/incus/config.go:270 cmd/incus/config.go:345
 #: cmd/incus/config_metadata.go:149 cmd/incus/config_template.go:233
 #: cmd/incus/config_trust.go:338 cmd/incus/image.go:491
-#: cmd/incus/low_level.go:570 cmd/incus/network.go:762
+#: cmd/incus/low_level.go:531 cmd/incus/network.go:762
 #: cmd/incus/network_acl.go:651 cmd/incus/network_address_set.go:514
 #: cmd/incus/network_forward.go:644 cmd/incus/network_integration.go:297
 #: cmd/incus/network_load_balancer.go:624 cmd/incus/network_peer.go:646
@@ -6996,11 +7115,11 @@ msgstr ""
 msgid "Pretty rendering (short for --format=pretty)"
 msgstr "Renderização bonita (curto para --format=pretty)"
 
-#: cmd/incus/main.go:175
+#: cmd/incus/main.go:180
 msgid "Print help"
 msgstr "Escreve ajuda"
 
-#: cmd/incus/remote.go:1071
+#: cmd/incus/remote.go:1046
 msgid "Print or retrieve the client certificate used by this Incus client"
 msgstr ""
 "Escreve ou recupera o certificado de cliente utilizado por este cliente Incus"
@@ -7009,7 +7128,7 @@ msgstr ""
 msgid "Print the raw response"
 msgstr "Escreve a resposta crua"
 
-#: cmd/incus/main.go:174
+#: cmd/incus/main.go:179
 msgid "Print version number"
 msgstr "Escreve número da versão"
 
@@ -7138,7 +7257,7 @@ msgstr "Descrição do projeto"
 msgid "Project of the network"
 msgstr "Projeto da rede"
 
-#: cmd/incus/remote.go:159
+#: cmd/incus/remote.go:160
 msgid "Project to use for the remote"
 msgstr "Projeto a usar para o remoto"
 
@@ -7154,7 +7273,7 @@ msgstr "Propriedades:"
 msgid "Property not found"
 msgstr "Propriedade não encontrada"
 
-#: cmd/incus/remote.go:1289
+#: cmd/incus/remote.go:1264
 msgid "Protocol"
 msgstr "Protocolo"
 
@@ -7172,7 +7291,7 @@ msgstr "O caminho do certificado fornecido não existe: %s"
 msgid "Proxy timeout (exits when no connections)"
 msgstr "Tempo limite do Proxy (termina quando não há ligações)"
 
-#: cmd/incus/remote.go:158
+#: cmd/incus/remote.go:159
 msgid "Public image server"
 msgstr "Servidor de imagem público"
 
@@ -7190,30 +7309,41 @@ msgstr "Publicar instâncias como imagens"
 msgid "Publishing instance: %s"
 msgstr "A publicar instância: %s"
 
-#: cmd/incus/storage_volume_file.go:566 cmd/incus/storage_volume_file.go:567
+#: cmd/incus/storage_volume_file.go:728 cmd/incus/storage_volume_file.go:729
 msgid "Pull files from custom volumes"
 msgstr "Puxa ficheiros a partir de volumes personalizados"
 
-#: cmd/incus/file.go:430 cmd/incus/file.go:431
+#: cmd/incus/file.go:549 cmd/incus/file.go:550
 msgid "Pull files from instances"
 msgstr "Puxa ficheiros de instâncias"
 
-#: cmd/incus/file.go:573 cmd/incus/storage_volume_file.go:687
-#: cmd/incus/utils_sftp.go:327
+#: cmd/incus/utils_sftp.go:297
+#, c-format
+msgid "Pulling %s from %s (%s)"
+msgstr "A puxar %s de %s (%s)"
+
+#: cmd/incus/file.go:713 cmd/incus/storage_volume_file.go:855
+#: cmd/incus/utils_sftp.go:384
 #, c-format
 msgid "Pulling %s from %s: %%s"
 msgstr "A puxar %s de %s: %%s"
 
-#: cmd/incus/storage_volume_file.go:760 cmd/incus/storage_volume_file.go:761
+#: cmd/incus/storage_volume_file.go:928 cmd/incus/storage_volume_file.go:929
 msgid "Push files into custom volumes"
 msgstr "Empurra ficheiros para volumes personalizados"
 
-#: cmd/incus/file.go:657 cmd/incus/file.go:658
+#: cmd/incus/file.go:797 cmd/incus/file.go:798
 msgid "Push files into instances"
 msgstr "Envia ficheiros para instâncias"
 
-#: cmd/incus/file.go:826 cmd/incus/storage_volume_file.go:918
-#: cmd/incus/utils_sftp.go:471
+#: cmd/incus/file.go:995 cmd/incus/storage_volume_file.go:1115
+#: cmd/incus/utils_sftp.go:561
+#, c-format
+msgid "Pushing %s to %s (%s)"
+msgstr "A empurrar %s para %s (%s)"
+
+#: cmd/incus/file.go:971 cmd/incus/storage_volume_file.go:1091
+#: cmd/incus/utils_sftp.go:528
 #, c-format
 msgid "Pushing %s to %s: %%s"
 msgstr "A enviar %s to %s: %%s"
@@ -7226,7 +7356,7 @@ msgstr "Caminho de consulta tem de começar com /"
 msgid "Query virtual machine images"
 msgstr "Consulta imagens de máquinas virtuais"
 
-#: cmd/incus/low_level.go:702 cmd/incus/low_level.go:1566
+#: cmd/incus/low_level.go:663 cmd/incus/low_level.go:1527
 msgid "RAW VALUE"
 msgstr "VALOR CRU"
 
@@ -7250,11 +7380,11 @@ msgstr "RESTRITO"
 msgid "ROLE"
 msgstr "FUNÇÃO"
 
-#: cmd/incus/cluster.go:147
+#: cmd/incus/cluster.go:148
 msgid "ROLES"
 msgstr "FUNÇÕES"
 
-#: cmd/incus/low_level.go:702 cmd/incus/low_level.go:1566
+#: cmd/incus/low_level.go:663 cmd/incus/low_level.go:1527
 msgid "Raw value"
 msgstr "Valor bruto"
 
@@ -7308,8 +7438,9 @@ msgstr ""
 "  pools mas não na base de dados. Depois irá oferecer o recriar destes "
 "registos da base de dados."
 
-#: cmd/incus/file.go:442 cmd/incus/file.go:672
-#: cmd/incus/storage_volume_file.go:578 cmd/incus/storage_volume_file.go:775
+#: cmd/incus/file.go:121 cmd/incus/file.go:561 cmd/incus/file.go:812
+#: cmd/incus/storage_volume_file.go:117 cmd/incus/storage_volume_file.go:740
+#: cmd/incus/storage_volume_file.go:943
 msgid "Recursively transfer files"
 msgstr "Transfere ficheiros recursivamente"
 
@@ -7335,23 +7466,23 @@ msgstr "A refrescar instância: %s"
 msgid "Refreshing the image: %s"
 msgstr "A refrescar a imagem: %s"
 
-#: cmd/incus/remote.go:548 cmd/incus/remote.go:1494
+#: cmd/incus/remote.go:537 cmd/incus/remote.go:1470
 #, c-format
 msgid "Remote %s already exists"
 msgstr "Remoto %s já existe"
 
-#: cmd/incus/remote.go:1485 cmd/incus/remote.go:1599 cmd/incus/remote.go:1667
-#: cmd/incus/remote.go:1716 cmd/incus/remote.go:1797
+#: cmd/incus/remote.go:1461 cmd/incus/remote.go:1565 cmd/incus/remote.go:1633
+#: cmd/incus/remote.go:1682 cmd/incus/remote.go:1763
 #, c-format
 msgid "Remote %s doesn't exist"
 msgstr "Remoto %s não existe"
 
-#: cmd/incus/remote.go:1607
+#: cmd/incus/remote.go:1573
 #, c-format
 msgid "Remote %s is global and cannot be removed"
 msgstr "Remoto %s é global e não pode ser removido"
 
-#: cmd/incus/remote.go:1489 cmd/incus/remote.go:1603 cmd/incus/remote.go:1720
+#: cmd/incus/remote.go:1465 cmd/incus/remote.go:1569 cmd/incus/remote.go:1686
 #, c-format
 msgid "Remote %s is static and cannot be modified"
 msgstr "Remoto %s é estático e não pode ser modificado"
@@ -7360,36 +7491,28 @@ msgstr "Remoto %s é estático e não pode ser modificado"
 msgid "Remote name"
 msgstr "Nome remoto"
 
-#: cmd/incus/remote.go:538
+#: cmd/incus/remote.go:526
 msgid "Remote names may not contain colons"
 msgstr "Nomes remotos podem não conter dois pontos"
 
-#: cmd/incus/remote.go:1479
-msgid "Remote names may not contain colons or equal signs"
-msgstr "Nomes remotos não podem conter dois pontos nem sinais de igual"
-
-#: cmd/incus/remote.go:535
+#: cmd/incus/remote.go:523
 msgid "Remote names may not contain colons; please provide an explicit one"
 msgstr ""
 "Nomes remotos podem não conter dois pontos; por favor forneça um explícito"
 
-#: cmd/incus/remote.go:542
-msgid "Remote names may not contain equal signs"
-msgstr "Nomes remotos não podem conter sinais de igual"
-
-#: cmd/incus/remote.go:155
+#: cmd/incus/remote.go:156
 msgid "Remote trust token"
 msgstr "Testemunho de confiança de remoto"
 
-#: cmd/incus/remote.go:162
+#: cmd/incus/remote.go:163
 msgid "Remote-specific TLS client certificate (PEM)"
 msgstr "Certificado de cliente (PEM) TLS específico de remoto"
 
-#: cmd/incus/remote.go:163
+#: cmd/incus/remote.go:164
 msgid "Remote-specific TLS client key (PEM or encrypted OpenSSH)"
 msgstr "Chave de cliente TLS específica de remoto (PEM ou OpenSSH encriptada)"
 
-#: cmd/incus/remote.go:164
+#: cmd/incus/remote.go:165
 msgid "Remote-specific TLS client keypair (PKCS#12)"
 msgstr "Par de chaves de cliente (PKCS#12) TLS específica de remoto"
 
@@ -7412,7 +7535,7 @@ msgstr ""
 "Remover %s e tudo o que contém (instâncias, imagens, volumes, redes, ...) "
 "(sim/não): "
 
-#: cmd/incus/low_level.go:1715 cmd/incus/low_level.go:1716
+#: cmd/incus/low_level.go:1676 cmd/incus/low_level.go:1677
 msgid "Remove Secure Boot signatures"
 msgstr "Remove assinaturas de Arranque Seguro"
 
@@ -7420,7 +7543,7 @@ msgstr "Remove assinaturas de Arranque Seguro"
 msgid "Remove a cluster member from a cluster group"
 msgstr "Remove um membro de agrupamento de um grupo de agrupamento"
 
-#: cmd/incus/cluster.go:604 cmd/incus/cluster.go:605
+#: cmd/incus/cluster.go:605 cmd/incus/cluster.go:606
 msgid "Remove a member from the cluster"
 msgstr "Remove um membro do agrupamento"
 
@@ -7448,7 +7571,7 @@ msgstr "Remove todos os perfis da instância"
 msgid "Remove all rules that match"
 msgstr "Remove todas as regras que correspondem"
 
-#: cmd/incus/low_level.go:1719
+#: cmd/incus/low_level.go:1680
 msgid "Remove all signatures"
 msgstr "Remove todas as assinaturas"
 
@@ -7485,7 +7608,7 @@ msgstr "Remove portos de um balanceador de carga"
 msgid "Remove profiles from instances"
 msgstr "Remove perfis de instâncias"
 
-#: cmd/incus/remote.go:1571 cmd/incus/remote.go:1572
+#: cmd/incus/remote.go:1537 cmd/incus/remote.go:1538
 msgid "Remove remotes"
 msgstr "Remove remotos"
 
@@ -7510,7 +7633,7 @@ msgstr "Remove cliente de confiança"
 msgid "Rename a cluster group"
 msgstr "Renomeia um grupo do agrupamento"
 
-#: cmd/incus/cluster.go:550 cmd/incus/cluster.go:551
+#: cmd/incus/cluster.go:551 cmd/incus/cluster.go:552
 msgid "Rename a cluster member"
 msgstr "Renomeia um membro do agrupamento"
 
@@ -7555,7 +7678,7 @@ msgstr "Renomeia perfis"
 msgid "Rename projects"
 msgstr "Renomeia projetos"
 
-#: cmd/incus/remote.go:1451 cmd/incus/remote.go:1452
+#: cmd/incus/remote.go:1426 cmd/incus/remote.go:1427
 msgid "Rename remotes"
 msgstr "Renomeia remotos"
 
@@ -7579,7 +7702,7 @@ msgstr "Instantâneo de volume de armazenamento renomeado de \"%s\" para \"%s\""
 msgid "Render: %s (%s)"
 msgstr "Renderização: %s (%s)"
 
-#: cmd/incus/cluster.go:954 cmd/incus/cluster.go:955
+#: cmd/incus/cluster.go:955 cmd/incus/cluster.go:956
 msgid "Request a join token for adding a cluster member"
 msgstr ""
 "Requisita um testemunho de adesão para adicionar um membro ao agrupamento"
@@ -7596,11 +7719,11 @@ msgstr "Recursos:"
 msgid "Restart instances"
 msgstr "Reinicia instâncias"
 
-#: cmd/incus/cluster.go:1335
+#: cmd/incus/cluster.go:1342
 msgid "Restore cluster member"
 msgstr "Restaura membro do agrupamento"
 
-#: cmd/incus/cluster.go:1336
+#: cmd/incus/cluster.go:1343
 msgid ""
 "Restore cluster member\n"
 "\n"
@@ -7638,7 +7761,7 @@ msgstr "Restaura instantâneos de instância"
 msgid "Restore storage volume snapshots"
 msgstr "Restaura instantâneos de volume de armazenamento"
 
-#: cmd/incus/cluster.go:1395
+#: cmd/incus/cluster.go:1402
 #, c-format
 msgid "Restoring cluster member: %s"
 msgstr "A restaurar membro do agrupamento: %s"
@@ -7664,7 +7787,7 @@ msgstr "A obter imagem: %s"
 msgid "Revoke certificate add token"
 msgstr "Revoga testemunho de adição de certificado"
 
-#: cmd/incus/cluster.go:1106
+#: cmd/incus/cluster.go:1107
 msgid "Revoke cluster member join token"
 msgstr "Revoga testemunho de adesão de membro de agrupamento"
 
@@ -7676,7 +7799,7 @@ msgstr "Função"
 msgid "Role (admin or read-only)"
 msgstr "Função (administrar ou só leitura)"
 
-#: cmd/incus/cluster.go:147
+#: cmd/incus/cluster.go:148
 msgid "Roles"
 msgstr "Funções"
 
@@ -7697,11 +7820,13 @@ msgstr "Corre o proxy API local"
 msgid "Run a local API proxy for the remote"
 msgstr "Corre o proxy API local para o remoto"
 
-#: cmd/incus/low_level.go:160
+#: cmd/incus/low_level.go:161
 msgid ""
 "Run a low-level repair action on an instance.\n"
 "\n"
 "Supported actions:\n"
+"  discard-bitmaps          Discard the dirty bitmaps of a stopped virtual "
+"machine, making its next incremental backup a full one\n"
 "  rebuild-config-volume    Rebuild the config volume of a stopped QCOW2 "
 "backed virtual machine\n"
 "  rebuild-nvram            Rebuild the virtual machine's UEFI NVRAM"
@@ -7709,11 +7834,14 @@ msgstr ""
 "Correr uma ação de reparação de baixo nível numa instância.\n"
 "\n"
 "Ações suportadas:\n"
+"  discard-bitmaps          Descarta os mapas de bits corrompidos de uma "
+"máquina virtual parada, tornando a sua próxima salvaguarda incremental em "
+"completa\n"
 "  rebuild-config-volume    Re-constrói o volume de configuração de uma "
 "máquina virtual apoiada QCOW2 parada\n"
 "  rebuild-nvram            Re-constrói a UEFI NVRAM da máquina virtual"
 
-#: cmd/incus/low_level.go:159
+#: cmd/incus/low_level.go:160
 msgid "Run a repair action on an instance"
 msgstr "Correr uma ação de reparação numa instância"
 
@@ -7729,7 +7857,7 @@ msgstr "Corre contra todos os projetos"
 msgid "SEVERITY"
 msgstr "GRAVIDADE"
 
-#: cmd/incus/image.go:1080 cmd/incus/utils_sftp.go:624
+#: cmd/incus/image.go:1080 cmd/incus/utils_sftp.go:681
 msgid "SIZE"
 msgstr "TAMANHO"
 
@@ -7769,7 +7897,7 @@ msgstr "Cliente SSH desligado %q"
 msgid "STARTED"
 msgstr "COMEÇADO"
 
-#: cmd/incus/cluster.go:151 cmd/incus/list.go:111 cmd/incus/network.go:1039
+#: cmd/incus/cluster.go:152 cmd/incus/list.go:111 cmd/incus/network.go:1039
 #: cmd/incus/network_peer.go:92 cmd/incus/operation.go:125
 #: cmd/incus/storage.go:644 cmd/incus/warning.go:76
 msgid "STATE"
@@ -7779,7 +7907,7 @@ msgstr "ESTADO"
 msgid "STATEFUL"
 msgstr "COM ESTADO"
 
-#: cmd/incus/remote.go:1292
+#: cmd/incus/remote.go:1267
 msgid "STATIC"
 msgstr "ESTÁTICO"
 
@@ -7799,7 +7927,7 @@ msgstr "VOLUMES DE ARMAZENAMENTO"
 msgid "STP"
 msgstr "STP"
 
-#: cmd/incus/low_level.go:1567 cmd/incus/low_level.go:1568
+#: cmd/incus/low_level.go:1528 cmd/incus/low_level.go:1529
 msgid "SUBJECT"
 msgstr "SUJEITO"
 
@@ -7851,28 +7979,28 @@ msgstr "Número de série: %v"
 msgid "Serial: %s"
 msgstr "Série: %s"
 
-#: cmd/incus/remote.go:157
+#: cmd/incus/remote.go:158
 msgid "Server authentication type (tls or oidc)"
 msgstr "Tipo de autenticação do servidor (tls ou oidc)"
 
-#: cmd/incus/remote.go:717
+#: cmd/incus/remote.go:706
 msgid "Server certificate NACKed by user"
 msgstr "Certificado de servidor NACKed pelo utilizador"
 
-#: cmd/incus/remote.go:863
+#: cmd/incus/remote.go:838
 msgid "Server doesn't trust us after authentication"
 msgstr "O servidor não confia em nós após a autenticação"
 
-#: cmd/incus/cluster.go:223 cmd/incus/cluster.go:1065 cmd/incus/cluster.go:1139
-#: cmd/incus/cluster.go:1235 cmd/incus/cluster_group.go:461
+#: cmd/incus/cluster.go:224 cmd/incus/cluster.go:1066 cmd/incus/cluster.go:1140
+#: cmd/incus/cluster.go:1236 cmd/incus/cluster_group.go:461
 msgid "Server isn't part of a cluster"
 msgstr "Servidor não faz parte de um agrupamento"
 
-#: cmd/incus/cluster.go:145
+#: cmd/incus/cluster.go:146
 msgid "Server name"
 msgstr "Nome do servidor"
 
-#: cmd/incus/remote.go:156
+#: cmd/incus/remote.go:157
 msgid "Server protocol (incus, oci or simplestreams)"
 msgstr "Protocolo de servidor (incus, oci ou simplestreams)"
 
@@ -7890,11 +8018,11 @@ msgstr "Servidor: %s"
 msgid "Set a cluster group's configuration keys"
 msgstr "Define as chaves de configuração de um grupo dum agrupamento"
 
-#: cmd/incus/cluster.go:428
+#: cmd/incus/cluster.go:429
 msgid "Set a cluster member's configuration keys"
 msgstr "Define as chaves de configuração de um membro do agrupamento"
 
-#: cmd/incus/remote.go:1759 cmd/incus/remote.go:1760
+#: cmd/incus/remote.go:1725 cmd/incus/remote.go:1726
 msgid "Set a keepalive timeout for a remote"
 msgstr "Definir um tempo limite de manter vivo para um remoto"
 
@@ -7904,7 +8032,7 @@ msgstr ""
 "Define uma propriedade de metadados (chave=valor, pode ser passado várias "
 "vezes)"
 
-#: cmd/incus/file.go:972 cmd/incus/storage_volume_file.go:404
+#: cmd/incus/file.go:1176 cmd/incus/storage_volume_file.go:566
 msgid "Set authentication user when using SSH SFTP listener"
 msgstr "Define a autenticação do utilizador quando se usa escuta SSH SFTP"
 
@@ -7996,27 +8124,28 @@ msgstr ""
 "Valores suportados para tipo são \"custom\", \"container\" e \"virtual-"
 "machine\"."
 
-#: cmd/incus/remote.go:1687 cmd/incus/remote.go:1688
+#: cmd/incus/remote.go:1653 cmd/incus/remote.go:1654
 msgid "Set the URL(s) for the remote"
 msgstr "Define os URL(s) para o remoto"
 
-#: cmd/incus/file.go:116 cmd/incus/storage_volume_file.go:112
+#: cmd/incus/file.go:235 cmd/incus/storage_volume_file.go:220
 msgid "Set the file's gid on create"
 msgstr "Define o gid do ficheiro ao ser criado"
 
-#: cmd/incus/storage_volume_file.go:772
+#: cmd/incus/storage_volume_file.go:940
 msgid "Set the file's gid on push"
 msgstr "Define o gid do ficheiro ao ser enviado"
 
-#: cmd/incus/file.go:118 cmd/incus/storage_volume_file.go:114
+#: cmd/incus/file.go:237 cmd/incus/storage_volume_file.go:222
 msgid "Set the file's perms on create"
 msgstr "Define as permissões do ficheiro ao ser criado"
 
-#: cmd/incus/storage_volume_file.go:773
+#: cmd/incus/storage_volume_file.go:941
 msgid "Set the file's perms on push"
 msgstr "Define as permissões do ficheiro ao ser enviado"
 
-#: cmd/incus/file.go:670
+#: cmd/incus/file.go:118 cmd/incus/file.go:810
+#: cmd/incus/storage_volume_file.go:114
 msgid ""
 "Set the file's perms on push (in recursive mode, only sets the target "
 "directory's permissions)"
@@ -8024,19 +8153,21 @@ msgstr ""
 "Define as permissões do ficheiro ao empurrar (em modo recursivo, apenas "
 "define as permissões do diretório alvo)"
 
-#: cmd/incus/file.go:117 cmd/incus/storage_volume_file.go:113
+#: cmd/incus/file.go:236 cmd/incus/storage_volume_file.go:221
 msgid "Set the file's uid on create"
 msgstr "Define o uid do ficheiro ao ser criado"
 
-#: cmd/incus/storage_volume_file.go:771
+#: cmd/incus/storage_volume_file.go:939
 msgid "Set the file's uid on push"
 msgstr "Define o uid do ficheiro ao ser enviado"
 
-#: cmd/incus/file.go:669
+#: cmd/incus/file.go:117 cmd/incus/file.go:809
+#: cmd/incus/storage_volume_file.go:113
 msgid "Set the files' GIDs on push"
 msgstr "Define os GIDs do ficheiro ao ser enviado"
 
-#: cmd/incus/file.go:668
+#: cmd/incus/file.go:116 cmd/incus/file.go:808
+#: cmd/incus/storage_volume_file.go:112
 msgid "Set the files' UIDs on push"
 msgstr "Define os UIDs do ficheiro ao ser enviado"
 
@@ -8044,7 +8175,7 @@ msgstr "Define os UIDs do ficheiro ao ser enviado"
 msgid "Set the key as a cluster group property"
 msgstr "Define a chave como uma propriedade de grupo de agrupamento"
 
-#: cmd/incus/cluster.go:431
+#: cmd/incus/cluster.go:432
 msgid "Set the key as a cluster property"
 msgstr "Define a chave como uma propriedade de agrupamento"
 
@@ -8108,30 +8239,30 @@ msgstr "Define a chave como uma propriedade de volume de armazenamento"
 msgid "Set the key as an instance property"
 msgstr "Define a chave como uma propriedade de instância"
 
-#: cmd/incus/low_level.go:1172 cmd/incus/low_level.go:1467
+#: cmd/incus/low_level.go:1133 cmd/incus/low_level.go:1428
 msgid "Set the signature owner"
 msgstr "Define o dono da assinatura"
 
-#: cmd/incus/low_level.go:821
+#: cmd/incus/low_level.go:782
 msgid "Set the variable attributes (requires `--format=base64|binary|hex`)"
 msgstr "Definir os atributos da variável (requer `--format=base64|binary|hex`)"
 
-#: cmd/incus/low_level.go:823
+#: cmd/incus/low_level.go:784
 msgid ""
 "Set the variable timestamp (requires `--format=base64|binary|efivarfs|hex`)"
 msgstr ""
 "Definir a marca temporal da variável (requer `--format=base64|binary|"
 "efivarfs|hex`)"
 
-#: cmd/incus/low_level.go:817
+#: cmd/incus/low_level.go:778
 msgid "Set values for UEFI variables"
 msgstr "Definir valores para variáveis UEFI"
 
-#: cmd/incus/low_level.go:818
+#: cmd/incus/low_level.go:779
 msgid "Set values for UEFI variables."
 msgstr "Definir valores para variáveis UEFI."
 
-#: cmd/incus/file.go:970 cmd/incus/storage_volume_file.go:402
+#: cmd/incus/file.go:1174 cmd/incus/storage_volume_file.go:564
 msgid "Setup SSH SFTP listener on address:port instead of mounting"
 msgstr "Configura escuta SSH SFTP no endereço:porto em vez de montar"
 
@@ -8143,7 +8274,7 @@ msgstr "Configura armazenamento baseado em dispositivo usando DEVICE"
 msgid "Setup loop based storage with SIZE in GiB"
 msgstr "Configura armazenamento baseado em loop com TAMANHO em GiB"
 
-#: cmd/incus/low_level.go:1823
+#: cmd/incus/low_level.go:1784
 msgid "Several signatures match the given fingerprint"
 msgstr "Várias assinaturas correspondem à impressão digital dada"
 
@@ -8159,11 +8290,11 @@ msgstr "Nome alternativo de imagem mais curto e se existem mais"
 msgid "Show a summary of used IP ranges per subnet"
 msgstr "Mostra um sumário das gamas de IP usadas por sub-rede"
 
-#: cmd/incus/main.go:178
+#: cmd/incus/main.go:183
 msgid "Show all debug messages"
 msgstr "Mostra todas as mensagens de depuração"
 
-#: cmd/incus/main.go:179
+#: cmd/incus/main.go:184
 msgid "Show all information messages"
 msgstr "Mostra todas as mensagens de informação"
 
@@ -8179,7 +8310,7 @@ msgstr "Mostra configurações de grupo de agrupamento"
 msgid "Show content of instance file templates"
 msgstr "Mostrar conteúdo de modelos de ficheiro de instância"
 
-#: cmd/incus/cluster.go:250 cmd/incus/cluster.go:251
+#: cmd/incus/cluster.go:251 cmd/incus/cluster.go:252
 msgid "Show details of a cluster member"
 msgstr "Mostra detalhes de um membro de agrupamento"
 
@@ -8199,6 +8330,30 @@ msgstr "Mostra configuração completa do dispositivo"
 msgid "Show image properties"
 msgstr "Mostra propriedades de imagem"
 
+#: cmd/incus/storage_volume_file.go:441
+msgid "Show information on files in custom volumes"
+msgstr "Mostra informação em ficheiros em volumes personalizados"
+
+#: cmd/incus/storage_volume_file.go:442
+msgid ""
+"Show information on files in custom volumes.\n"
+"The command fails if the file doesn't exist."
+msgstr ""
+"Mostra informação em ficheiros em volumes personalizados.\n"
+"Este comando falha se o ficheiro não existir."
+
+#: cmd/incus/file.go:1049
+msgid "Show information on files in instances"
+msgstr "Mostra informação em ficheiros em instâncias"
+
+#: cmd/incus/file.go:1050
+msgid ""
+"Show information on files in instances.\n"
+"The command fails if the file doesn't exist."
+msgstr ""
+"Mostra informação em ficheiros em instâncias.\n"
+"Este comando falha se o ficheiro não existir."
+
 #: cmd/incus/config_metadata.go:182 cmd/incus/config_metadata.go:183
 msgid "Show instance metadata files"
 msgstr "Mostra ficheiros de metadados de instância"
@@ -8215,7 +8370,7 @@ msgstr "Mostra informações de instância ou servidor"
 msgid "Show instance snapshot configuration"
 msgstr "Mostra configuração de instantâneo de instância"
 
-#: cmd/incus/main.go:384 cmd/incus/main.go:385
+#: cmd/incus/main.go:389 cmd/incus/main.go:390
 msgid "Show less common commands"
 msgstr "Mostra comandos menos comuns"
 
@@ -8347,7 +8502,7 @@ msgstr ""
 msgid "Show the current project"
 msgstr "Mostra o projeto atual"
 
-#: cmd/incus/remote.go:1038 cmd/incus/remote.go:1039
+#: cmd/incus/remote.go:1013 cmd/incus/remote.go:1014
 msgid "Show the default remote"
 msgstr "Mostra o remoto predefinido"
 
@@ -8387,7 +8542,7 @@ msgstr "Mostra o espaço usado e livre em bytes"
 msgid "Show trust configurations"
 msgstr "Mostra configurações de confiança"
 
-#: cmd/incus/cluster.go:302 cmd/incus/cluster.go:303
+#: cmd/incus/cluster.go:303 cmd/incus/cluster.go:304
 msgid "Show useful information about a cluster member"
 msgstr "Mostra informação útil sobre um membro do agrupamento"
 
@@ -8403,11 +8558,11 @@ msgstr "Mostra informações úteis sobre piscinas de armazenamento"
 msgid "Show warning"
 msgstr "Mostra aviso"
 
-#: cmd/incus/low_level.go:1569
+#: cmd/incus/low_level.go:1530
 msgid "Signature type"
 msgstr "Tipo de assinatura"
 
-#: cmd/incus/image.go:1080 cmd/incus/utils_sftp.go:624
+#: cmd/incus/image.go:1080 cmd/incus/utils_sftp.go:681
 msgid "Size"
 msgstr "Tamanho"
 
@@ -8420,16 +8575,16 @@ msgstr "Tamanho em GiB do novo dispositivo de loop"
 msgid "Size: %.2fMiB"
 msgstr "Tamanho: %.2fMiB"
 
-#: cmd/incus/info.go:296 cmd/incus/info.go:312
+#: cmd/incus/info.go:296 cmd/incus/info.go:312 cmd/incus/utils_sftp.go:784
 #, c-format
 msgid "Size: %s"
 msgstr "Tamanho: %s"
 
-#: cmd/incus/low_level.go:1173
+#: cmd/incus/low_level.go:1134
 msgid "Skip duplicate signatures"
 msgstr "Saltar assinaturas duplicadas"
 
-#: cmd/incus/cluster.go:1357
+#: cmd/incus/cluster.go:1364
 msgid "Skip the confirmation prompt"
 msgstr "Salta o aviso de confirmação"
 
@@ -8490,9 +8645,10 @@ msgstr ""
 msgid "Source:"
 msgstr "Fonte:"
 
-#: cmd/incus/low_level.go:279 cmd/incus/storage_volume.go:2621
-msgid "Specific address to listen on"
-msgstr "Endereço específico onde escutar"
+#: cmd/incus/low_level.go:281 cmd/incus/storage_volume.go:2621
+msgid "Specific address to listen on (TCP address or unix socket path)"
+msgstr ""
+"Endereço específico onde escutar (endereço TCP ou caminho de socket unix)"
 
 #: cmd/incus/list.go:115
 msgid "Start date"
@@ -8516,7 +8672,7 @@ msgstr "A iniciar %s"
 msgid "Starting recovery..."
 msgstr "A iniciar recuperação..."
 
-#: cmd/incus/cluster.go:151 cmd/incus/info.go:793 cmd/incus/list.go:111
+#: cmd/incus/cluster.go:152 cmd/incus/info.go:793 cmd/incus/list.go:111
 #: cmd/incus/network.go:1039 cmd/incus/network_peer.go:92
 #: cmd/incus/operation.go:125 cmd/incus/storage.go:644 cmd/incus/warning.go:76
 msgid "State"
@@ -8615,7 +8771,7 @@ msgstr "Pool de armazenamento %s pendente de membro %s"
 msgid "Storage pool description"
 msgstr "Descrição de pool de armazenamento"
 
-#: cmd/incus/copy.go:67 cmd/incus/create.go:68 cmd/incus/import.go:54
+#: cmd/incus/copy.go:67 cmd/incus/create.go:68 cmd/incus/import.go:58
 #: cmd/incus/move.go:70
 msgid "Storage pool name"
 msgstr "Nome de pool de armazenamento"
@@ -8652,7 +8808,7 @@ msgstr "Volume de armazenamento movido com sucesso!"
 msgid "Storage volume snapshot %s deleted from %s"
 msgstr "Instantâneo de volume de armazenamento %s apagado de %s"
 
-#: cmd/incus/low_level.go:111 cmd/incus/storage_volume_bitmap.go:74
+#: cmd/incus/low_level.go:112 cmd/incus/storage_volume_bitmap.go:74
 msgid "Store the bitmap on disk"
 msgstr "Armazenar o mapa de bits em disco"
 
@@ -8660,11 +8816,11 @@ msgstr "Armazenar o mapa de bits em disco"
 msgid "Store the instance state"
 msgstr "Armazena o estado da instância"
 
-#: cmd/incus/low_level.go:1568
+#: cmd/incus/low_level.go:1529
 msgid "Subject (long, for certificates)"
 msgstr "Sujeito (longo, para certificados)"
 
-#: cmd/incus/low_level.go:1567
+#: cmd/incus/low_level.go:1528
 msgid "Subject (short, for certificates)"
 msgstr "Sujeito (curto, para certificados)"
 
@@ -8672,7 +8828,7 @@ msgstr "Sujeito (curto, para certificados)"
 msgid "Subnet"
 msgstr "Sub-rede"
 
-#: cmd/incus/cluster.go:1275
+#: cmd/incus/cluster.go:1282
 msgid "Successfully updated cluster certificates"
 msgstr "Certificados de agrupamento atualizados com sucesso"
 
@@ -8702,11 +8858,11 @@ msgstr "Swap (pico)"
 msgid "Switch the current project"
 msgstr "Altera o projeto atual"
 
-#: cmd/incus/remote.go:1639 cmd/incus/remote.go:1640
+#: cmd/incus/remote.go:1605 cmd/incus/remote.go:1606
 msgid "Switch the default remote"
 msgstr "Altera o remoto predefinido"
 
-#: cmd/incus/file.go:152 cmd/incus/storage_volume_file.go:148
+#: cmd/incus/file.go:271 cmd/incus/storage_volume_file.go:256
 msgid "Symlink target path can only be used for type \"symlink\""
 msgstr ""
 "O caminho do alvo do link simbólico só pode ser usado para o tipo \"symlink\""
@@ -8723,16 +8879,16 @@ msgstr "TOMADO"
 msgid "TARGET"
 msgstr "ALVO"
 
-#: cmd/incus/low_level.go:703
+#: cmd/incus/low_level.go:664
 msgid "TIMESTAMP"
 msgstr "MARCA TEMPORAL"
 
-#: cmd/incus/remote.go:567
+#: cmd/incus/remote.go:556
 msgid "TLS client certificates can only be used with the incus protocol"
 msgstr ""
 "Certificados de cliente TLS só podem ser usados com o protocolo do incus"
 
-#: cmd/incus/cluster.go:1021 cmd/incus/config_trust.go:493
+#: cmd/incus/cluster.go:1022 cmd/incus/config_trust.go:493
 msgid "TOKEN"
 msgstr "TESTEMUNHO"
 
@@ -8742,11 +8898,11 @@ msgstr "Dispositivos TPM:"
 
 #: cmd/incus/config_device.go:319 cmd/incus/config_trust.go:378
 #: cmd/incus/image.go:1081 cmd/incus/image_alias.go:186 cmd/incus/list.go:113
-#: cmd/incus/low_level.go:1569 cmd/incus/network.go:1033
+#: cmd/incus/low_level.go:1530 cmd/incus/network.go:1033
 #: cmd/incus/network.go:1156 cmd/incus/network_allocations.go:51
 #: cmd/incus/network_integration.go:391 cmd/incus/network_peer.go:91
 #: cmd/incus/operation.go:123 cmd/incus/storage_volume.go:1589
-#: cmd/incus/utils_sftp.go:623 cmd/incus/warning.go:77
+#: cmd/incus/utils_sftp.go:680 cmd/incus/warning.go:77
 msgid "TYPE"
 msgstr "TIPO"
 
@@ -8758,27 +8914,32 @@ msgstr "Tomado em"
 msgid "Target command"
 msgstr "Comando alvo"
 
-#: cmd/incus/cluster.go:917
+#: cmd/incus/cluster.go:918
 msgid "Target isn't a cluster"
 msgstr "Alvo não é um agrupamento"
 
-#: cmd/incus/export.go:77 cmd/incus/low_level.go:1383
+#: cmd/incus/export.go:77 cmd/incus/low_level.go:1344
 #: cmd/incus/storage_bucket.go:1179 cmd/incus/storage_volume.go:2330
 #, c-format
 msgid "Target path %q already exists"
 msgstr "Caminho alvo %q já existe"
 
-#: cmd/incus/file.go:1018 cmd/incus/storage_volume_file.go:454
+#: cmd/incus/file.go:1222 cmd/incus/storage_volume_file.go:616
 msgid "Target path and --listen flag cannot be used together"
 msgstr "O caminho do alvo e bandeira --listen não podem ser usados juntamente"
 
-#: cmd/incus/file.go:1012 cmd/incus/storage_volume_file.go:449
+#: cmd/incus/file.go:1216 cmd/incus/storage_volume_file.go:611
 msgid "Target path must be a directory"
 msgstr "O caminho alvo tem de ser um diretório"
 
-#: cmd/incus/cluster.go:921
+#: cmd/incus/cluster.go:922
 msgid "Target server is already clustered"
 msgstr "Servidor alvo já está agrupado"
+
+#: cmd/incus/utils_sftp.go:781
+#, c-format
+msgid "Target: %s"
+msgstr "Alvo: %s"
 
 #: cmd/incus/admin_shutdown.go:34
 msgid "Tell the daemon to shutdown all instances and exit"
@@ -8830,7 +8991,7 @@ msgstr ""
 #: cmd/incus/admin_init_interactive.go:524
 msgid "The LVM thin provisioning tools couldn't be found on the system"
 msgstr ""
-"As ferramentas de provisionamento fino LVM não podem ser encontradas no "
+"As ferramentas de aprovisionamento fino LVM não podem ser encontradas no "
 "sistema"
 
 #: cmd/incus/admin_init_interactive.go:512
@@ -8846,13 +9007,13 @@ msgid ""
 "and make sure that your user can see and run the \"thin_check\" command "
 "before running \"init\" again."
 msgstr ""
-"As ferramentas de provisionamento fino LVM não podem ser encontradas.\n"
-"LVM ainda pode se usado sem provisionamento fino mas isto vai desactivar o "
-"sobre-provisionamento,\n"
+"As ferramentas de aprovisionamento fino LVM não podem ser encontradas.\n"
+"LVM ainda pode se usado sem aprovisionamento fino mas isto vai desactivar o "
+"sobre-aprovisionamento,\n"
 "aumentar os requerimentos de espaço e o tempo de criação da imagens, "
 "instâncias e instantâneos.\n"
 "\n"
-"Se você deseja usar provisionamento fino, aborte agora, instale as "
+"Se você deseja usar aprovisionamento fino, aborte agora, instale as "
 "ferramentas da sua distribuição Linux\n"
 "e certifique-se que o seu utilizador consegue ver e correr o comando "
 "\"thin_check\" antes de correr \"init\" outra vez."
@@ -8899,15 +9060,15 @@ msgstr "Foram encontradas as seguintes pools de armazenamento desconhecidas:"
 msgid "The following unknown volumes have been found:"
 msgstr "Os seguintes volumes desconhecidos foram encontrados:"
 
-#: cmd/incus/low_level.go:1534
+#: cmd/incus/low_level.go:1495
 msgid "The given ESL already exists; use --force to override"
 msgstr "O ESL fornecido já existe; use --force para o sobrepor"
 
-#: cmd/incus/low_level.go:1310
+#: cmd/incus/low_level.go:1271
 msgid "The given certificate is already present in this ESL"
 msgstr "O certificado fornecido já está presente neste ESL"
 
-#: cmd/incus/low_level.go:1307
+#: cmd/incus/low_level.go:1268
 msgid "The given signature is already present in this ESL"
 msgstr "A assinatura fornecida já está presente neste ESL"
 
@@ -8934,7 +9095,7 @@ msgstr ""
 msgid "The key %q does not exist on cluster group %q"
 msgstr "A chave %q não existe no grupo de agrupamento %q"
 
-#: cmd/incus/cluster.go:408
+#: cmd/incus/cluster.go:409
 #, c-format
 msgid "The key %q does not exist on cluster member %q"
 msgstr "A chave %q não existe no membro do agrupamento %q"
@@ -8952,7 +9113,7 @@ msgstr "O dispositivo de perfil não existe"
 msgid "The property %q does not exist on the cluster group %q: %v"
 msgstr "A propriedade %q não existe no grupo de agrupamento %q: %v"
 
-#: cmd/incus/cluster.go:399
+#: cmd/incus/cluster.go:400
 #, c-format
 msgid "The property %q does not exist on the cluster member %q: %v"
 msgstr "A propriedade %q não existe no membro do agrupamento %q: %v"
@@ -9050,7 +9211,7 @@ msgid "The recovery process will be scanning the following storage pools:"
 msgstr ""
 "O processo de recuperação irá sondar as seguintes piscinas de armazenamento:"
 
-#: cmd/incus/remote.go:828
+#: cmd/incus/remote.go:803
 #, c-format
 msgid ""
 "The remote server doesn't trust our client certificate (fingerprint: %s)"
@@ -9136,7 +9297,7 @@ msgstr ""
 msgid "The specified disk is not in the given pool (found %s)"
 msgstr "O disco especificado não está no pool dado (encontrado %s)"
 
-#: cmd/incus/file.go:119 cmd/incus/storage_volume_file.go:115
+#: cmd/incus/file.go:238 cmd/incus/storage_volume_file.go:223
 msgid "The type to create (file, symlink, or directory)"
 msgstr "O tipo a criar (ficheiro, link simbólico, ou diretório)"
 
@@ -9145,7 +9306,7 @@ msgid "There is no config key to set on an instance snapshot."
 msgstr ""
 "Não há nenhuma chave de configuração a definir a um instantâneo de instância."
 
-#: cmd/incus/main.go:436
+#: cmd/incus/main.go:444
 msgid ""
 "This client hasn't been configured to use a remote server yet.\n"
 "As your platform can't run native Linux instances, you must connect to a "
@@ -9181,11 +9342,11 @@ msgstr ""
 msgid "This server currently has the following storage pools:"
 msgstr "Este servidor possui atualmente as seguintes pools de armazenamento:"
 
-#: cmd/incus/cluster.go:741
+#: cmd/incus/cluster.go:742
 msgid "This server is already clustered"
 msgstr "Este servidor já está agrupado"
 
-#: cmd/incus/cluster.go:731
+#: cmd/incus/cluster.go:732
 msgid "This server is not available on the network"
 msgstr "Este servidor não está disponível na rede"
 
@@ -9201,7 +9362,7 @@ msgstr ""
 "Tempo em segundos para esperar que a instância encerre de maneira limpa (-1 "
 "para a predefinição do servidor de 600, 0 para paragem forçada)"
 
-#: cmd/incus/low_level.go:703
+#: cmd/incus/low_level.go:664
 msgid "Timestamp"
 msgstr "Marca temporal"
 
@@ -9221,7 +9382,7 @@ msgstr "Para criar uma nova rede, use: incus network create"
 msgid "To detach from the console, press: <ctrl>+a q"
 msgstr "Para separar da consola, pressione: <ctrl>+a q"
 
-#: cmd/incus/main.go:619
+#: cmd/incus/main.go:627
 #, c-format
 msgid ""
 "To start your first container, try: incus launch images:%s\n"
@@ -9236,7 +9397,7 @@ msgstr ""
 msgid "To use --target, the destination remote must be a cluster"
 msgstr "Para usar --target, o remoto alvo tem de ser um agrupamento"
 
-#: cmd/incus/cluster.go:1021 cmd/incus/config_trust.go:493
+#: cmd/incus/cluster.go:1022 cmd/incus/config_trust.go:493
 msgid "Token"
 msgstr "Testemunho"
 
@@ -9287,7 +9448,7 @@ msgstr "A transferir instância: %s"
 msgid "Transmit policy"
 msgstr "Política de transmissão"
 
-#: cmd/incus/remote.go:835
+#: cmd/incus/remote.go:810
 #, c-format
 msgid "Trust token for %s: "
 msgstr "Testemunho de confiança para %s: "
@@ -9302,7 +9463,7 @@ msgstr "Tente `incus info --show-log %s%s` para mais informação"
 #: cmd/incus/network.go:1033 cmd/incus/network.go:1156
 #: cmd/incus/network_allocations.go:51 cmd/incus/network_integration.go:391
 #: cmd/incus/network_peer.go:91 cmd/incus/operation.go:123
-#: cmd/incus/storage_volume.go:1589 cmd/incus/utils_sftp.go:623
+#: cmd/incus/storage_volume.go:1589 cmd/incus/utils_sftp.go:680
 #: cmd/incus/warning.go:77
 msgid "Type"
 msgstr "Tipo"
@@ -9325,24 +9486,29 @@ msgstr "Tipo de peer (local ou remoto)"
 
 #: cmd/incus/image.go:988 cmd/incus/info.go:293 cmd/incus/info.go:454
 #: cmd/incus/info.go:465 cmd/incus/info.go:689 cmd/incus/network.go:921
-#: cmd/incus/storage_volume.go:1445
+#: cmd/incus/storage_volume.go:1445 cmd/incus/utils_sftp.go:773
 #, c-format
 msgid "Type: %s"
 msgstr "Tipo: %s"
 
-#: cmd/incus/low_level.go:1008
+#: cmd/incus/low_level.go:969
 #, c-format
 msgid "UEFI variable %s:%s deleted on %s"
 msgstr "Variável UEFI %s:%s apagada em %s"
 
-#: cmd/incus/low_level.go:1028
+#: cmd/incus/low_level.go:989
 #, c-format
 msgid "UEFI variables %s deleted on %s\n"
 msgstr "Variáveis UEFI %s apagadas em %s\n"
 
-#: cmd/incus/utils_sftp.go:626
+#: cmd/incus/utils_sftp.go:683
 msgid "UID"
 msgstr "UID"
+
+#: cmd/incus/utils_sftp.go:786
+#, c-format
+msgid "UID: %d"
+msgstr "UID: %d"
 
 #: cmd/incus/project.go:947
 msgid "UNLIMITED"
@@ -9352,7 +9518,7 @@ msgstr "SEM LIMITE"
 msgid "UPLOAD DATE"
 msgstr "DATA DE ENVIO"
 
-#: cmd/incus/cluster.go:146 cmd/incus/remote.go:1288
+#: cmd/incus/cluster.go:147 cmd/incus/remote.go:1263
 #: cmd/incus/usage/usage.go:873
 msgid "URL"
 msgstr "URL"
@@ -9386,13 +9552,13 @@ msgstr "UUID"
 msgid "UUID: %v"
 msgstr "UUID: %v"
 
-#: cmd/incus/cluster.go:1593 cmd/incus/cluster.go:1796
+#: cmd/incus/cluster.go:1600 cmd/incus/cluster.go:1803
 msgid "Unable to connect to any of the cluster members specified in join token"
 msgstr ""
 "Incapaz de se ligar a qualquer um dos membros do agrupamento especificados "
 "no testemunho de junção"
 
-#: cmd/incus/file.go:389 cmd/incus/storage_volume_file.go:523
+#: cmd/incus/file.go:508 cmd/incus/storage_volume_file.go:685
 #, c-format
 msgid "Unable to create a temporary file: %v"
 msgstr "Incapaz de criar um ficheiro temporário: %v"
@@ -9407,29 +9573,29 @@ msgstr "Incapaz de analisar %s como uma entrada de arranque"
 msgid "Unable to parse %s as valid JSON"
 msgstr "Incapaz de analisar %s como um JSON válido"
 
-#: cmd/incus/low_level.go:1282 cmd/incus/low_level.go:1403
-#: cmd/incus/low_level.go:1686 cmd/incus/low_level.go:1779
+#: cmd/incus/low_level.go:1243 cmd/incus/low_level.go:1364
+#: cmd/incus/low_level.go:1647 cmd/incus/low_level.go:1740
 #, c-format
 msgid "Unable to parse %s:%s as an EFI Signature List"
 msgstr "Incapaz de analisar %s:%s como uma Lista de Assinatura EFI"
 
-#: cmd/incus/low_level.go:1276 cmd/incus/low_level.go:1396
-#: cmd/incus/low_level.go:1679 cmd/incus/low_level.go:1772
+#: cmd/incus/low_level.go:1237 cmd/incus/low_level.go:1357
+#: cmd/incus/low_level.go:1640 cmd/incus/low_level.go:1733
 #, c-format
 msgid "Unable to parse %s:%s as valid JSON"
 msgstr "Incapaz de analisar %s:%s como um JSON válido"
 
-#: cmd/incus/low_level.go:1214 cmd/incus/low_level.go:1508
-#: cmd/incus/low_level.go:1786
+#: cmd/incus/low_level.go:1175 cmd/incus/low_level.go:1469
+#: cmd/incus/low_level.go:1747
 #, c-format
 msgid "Unable to parse owner %s: %w"
 msgstr "Incapaz de analisar dono %s: %w"
 
-#: cmd/incus/remote.go:390 cmd/incus/remote.go:424
+#: cmd/incus/remote.go:389 cmd/incus/remote.go:407
 msgid "Unavailable remote server"
 msgstr "Servidor remoto não disponível"
 
-#: cmd/incus/low_level.go:887
+#: cmd/incus/low_level.go:848
 msgid "Unexpected input size"
 msgstr "Tamanho de entrada inesperado"
 
@@ -9438,7 +9604,7 @@ msgstr "Tamanho de entrada inesperado"
 msgid "Unexpected mode %s; expected a “-”, “+” or “=” modifier"
 msgstr "Modo inesperado %s; esperado um “-”, “+” ou modificador “=”"
 
-#: cmd/incus/low_level.go:1115
+#: cmd/incus/low_level.go:1076
 #, c-format
 msgid "Unexpected signature length %d"
 msgstr "Comprimento de assinatura inesperado %d"
@@ -9485,12 +9651,12 @@ msgstr "Caractere curto de coluna desconhecido '%c' in '%s'"
 msgid "Unknown console type %q"
 msgstr "Tipo de consola desconhecido %q"
 
-#: cmd/incus/utils_sftp.go:390
+#: cmd/incus/utils_sftp.go:447
 #, c-format
 msgid "Unknown file type '%s'"
 msgstr "Tipo de ficheiro desconhecido '%s'"
 
-#: cmd/incus/remote.go:1377
+#: cmd/incus/remote.go:1352
 #, c-format
 msgid "Unknown filter key %q"
 msgstr "Chave de filtro desconhecida %q"
@@ -9510,12 +9676,12 @@ msgstr "Chave desconhecida: %s"
 msgid "Unknown output type %q"
 msgstr "Tipo de saída desconhecido %q"
 
-#: cmd/incus/low_level.go:1241 cmd/incus/low_level.go:1443
+#: cmd/incus/low_level.go:1202 cmd/incus/low_level.go:1404
 #, c-format
 msgid "Unknown signature type %s"
 msgstr "Tipo de assinatura desconhecido %s"
 
-#: cmd/incus/low_level.go:966 cmd/incus/low_level.go:967
+#: cmd/incus/low_level.go:927 cmd/incus/low_level.go:928
 msgid "Unset UEFI variables"
 msgstr "Desconfigurar variáveis UEFI"
 
@@ -9524,7 +9690,7 @@ msgid "Unset a cluster group's configuration keys"
 msgstr ""
 "Retira definições das chaves de configuração de um grupo de agrupamento"
 
-#: cmd/incus/cluster.go:507
+#: cmd/incus/cluster.go:508
 msgid "Unset a cluster member's configuration keys"
 msgstr ""
 "Retira definições das chaves de configuração de um membro de agrupamento"
@@ -9650,7 +9816,7 @@ msgstr ""
 msgid "Unset the keys as cluster group properties"
 msgstr "Retira definições das chaves como propriedades de grupo de agrupamento"
 
-#: cmd/incus/cluster.go:510
+#: cmd/incus/cluster.go:511
 msgid "Unset the keys as cluster properties"
 msgstr "Retira definições das chaves como propriedades de agrupamento"
 
@@ -9731,11 +9897,11 @@ msgstr "Tipo de instância não suportado: %s"
 msgid "Up delay"
 msgstr "Atraso para subir"
 
-#: cmd/incus/cluster.go:1192
+#: cmd/incus/cluster.go:1193
 msgid "Update cluster certificate"
 msgstr "Atualiza certificado de agrupamento"
 
-#: cmd/incus/cluster.go:1194
+#: cmd/incus/cluster.go:1195
 msgid ""
 "Update cluster certificate with PEM certificate and key read from input "
 "files."
@@ -9813,7 +9979,7 @@ msgstr ""
 "Usa o formato otimizado do controlador de armazenamento (só pode ser "
 "restaurado num pool semelhante, ignorado para volumes de armazenamento ISO)"
 
-#: cmd/incus/main.go:181
+#: cmd/incus/main.go:186
 msgid "Use with help or --help to view sub-commands"
 msgstr "Usa com ajuda ou --help para visualizar sub-comandos"
 
@@ -9823,20 +9989,20 @@ msgstr "Usa com ajuda ou --help para visualizar sub-comandos"
 msgid "Used: %v"
 msgstr "Usado: %v"
 
-#: cmd/incus/exec.go:71
+#: cmd/incus/exec.go:77
 msgid "User ID to run the command as (default 0)"
 msgstr "ID de utilizador para correr o comando como (predefinição 0)"
 
-#: cmd/incus/cluster.go:1648
+#: cmd/incus/cluster.go:1655
 msgid "User aborted configuration"
 msgstr "Configuração abortada pelo utilizador"
 
-#: cmd/incus/cluster.go:643 cmd/incus/delete.go:57 cmd/incus/project.go:221
+#: cmd/incus/cluster.go:644 cmd/incus/delete.go:57 cmd/incus/project.go:221
 #: cmd/incus/snapshot.go:281
 msgid "User aborted delete operation"
 msgstr "Operação de apagar abortada pelo utilizador"
 
-#: cmd/incus/low_level.go:701
+#: cmd/incus/low_level.go:662
 msgid "VARIABLE NAME"
 msgstr "NOME DE VARIÁVEL"
 
@@ -9857,7 +10023,7 @@ msgstr "Filtragem VLAN"
 msgid "VLAN:"
 msgstr "VLAN:"
 
-#: cmd/incus/low_level.go:701
+#: cmd/incus/low_level.go:662
 msgid "Variable name"
 msgstr "Nome da variável"
 
@@ -9998,7 +10164,7 @@ msgstr ""
 msgid "Web server running at: %s"
 msgstr "Servidor Web a correr em: %s"
 
-#: cmd/incus/cluster.go:1521
+#: cmd/incus/cluster.go:1528
 msgid "What IP address or DNS name should be used to reach this server?"
 msgstr ""
 "Que endereço IP ou nome DNS deve ser usado para alcançar este servidor?"
@@ -10011,7 +10177,7 @@ msgstr "Que endereço IPv4 deve ser usado?"
 msgid "What IPv6 address should be used?"
 msgstr "Que endereço IPv6 deve ser usado?"
 
-#: cmd/incus/cluster.go:1491
+#: cmd/incus/cluster.go:1498
 msgid "What member name should be used to identify this server in the cluster?"
 msgstr ""
 "Que nome de membro deve ser usado para identificar este servidor no "
@@ -10101,15 +10267,15 @@ msgstr "Se o projeto usa um conjunto dedicado de buckets de armazenamento"
 msgid "Whether the project uses a dedicated set of storage volumes"
 msgstr "Se o projeto usa um conjunto dedicado de volumes de armazenamento"
 
-#: cmd/incus/remote.go:1293
+#: cmd/incus/remote.go:1268
 msgid "Whether the remote is global to the system"
 msgstr "Se o remoto é global para o sistema"
 
-#: cmd/incus/remote.go:1291
+#: cmd/incus/remote.go:1266
 msgid "Whether the remote is public"
 msgstr "Se o remoto é público"
 
-#: cmd/incus/remote.go:1292
+#: cmd/incus/remote.go:1267
 msgid "Whether the remote is statically defined"
 msgstr "Se o remoto está estaticamente definido"
 
@@ -10211,11 +10377,11 @@ msgstr "SIM"
 msgid "You are currently missing the following:"
 msgstr "Você tem atualmente em falta o seguinte:"
 
-#: cmd/incus/exec.go:128
+#: cmd/incus/exec.go:144
 msgid "You can't pass -t and -T at the same time"
 msgstr "Você não pode passar -t e -T ao mesmo tempo"
 
-#: cmd/incus/exec.go:132
+#: cmd/incus/exec.go:148
 msgid "You can't pass -t or -T at the same time as --mode"
 msgstr "Você não pode passar -t ou -T ao mesmo tempo como --mode"
 
@@ -10237,7 +10403,7 @@ msgstr "[%s %s]"
 msgid "[%s, %s]"
 msgstr "[%s, %s]"
 
-#: cmd/incus/low_level.go:154
+#: cmd/incus/low_level.go:155
 msgid "action"
 msgstr "ação"
 
@@ -10265,7 +10431,7 @@ msgstr "backend"
 msgid "backup file"
 msgstr "ficheiro de salvaguarda"
 
-#: cmd/incus/low_level.go:99 cmd/incus/storage_volume_bitmap.go:63
+#: cmd/incus/low_level.go:100 cmd/incus/storage_volume_bitmap.go:63
 #: cmd/incus/storage_volume_bitmap.go:132
 #: cmd/incus/storage_volume_bitmap.go:270
 msgid "bitmap"
@@ -10288,12 +10454,12 @@ msgstr ""
 "não posso analisar este argumento, %s em %s inesperado; esqueceu-se de um "
 "espaço?"
 
-#: cmd/incus/admin_update_certificate.go:21 cmd/incus/cluster.go:1186
+#: cmd/incus/admin_update_certificate.go:21 cmd/incus/cluster.go:1187
 #: cmd/incus/config_trust.go:168
 msgid "cert.crt"
 msgstr "cert.crt"
 
-#: cmd/incus/admin_update_certificate.go:21 cmd/incus/cluster.go:1186
+#: cmd/incus/admin_update_certificate.go:21 cmd/incus/cluster.go:1187
 msgid "cert.key"
 msgstr "cert.key"
 
@@ -10301,7 +10467,7 @@ msgstr "cert.key"
 msgid "client"
 msgstr "cliente"
 
-#: cmd/incus/cluster.go:884
+#: cmd/incus/cluster.go:885
 msgid "cluster"
 msgstr "agrupamento"
 
@@ -10317,7 +10483,7 @@ msgstr "argumento de linha de comando"
 msgid "condition"
 msgstr "condição"
 
-#: cmd/incus/project.go:527 cmd/incus/remote.go:1306
+#: cmd/incus/project.go:527 cmd/incus/remote.go:1281
 msgid "current"
 msgstr "atual"
 
@@ -10423,7 +10589,7 @@ msgstr ""
 "incus alias rename list my-list\n"
 "    Renomeia alias existente \"list\" para \"my-list\"."
 
-#: cmd/incus/cluster.go:777
+#: cmd/incus/cluster.go:778
 msgid ""
 "incus cluster edit <cluster member> < member.yaml\n"
 "    Update a cluster member using the content of member.yaml"
@@ -10572,7 +10738,7 @@ msgstr ""
 "incus export u1 -\n"
 "\tDescarrega um tarball de salvaguarda com isso escrito no saída standard."
 
-#: cmd/incus/file.go:106
+#: cmd/incus/file.go:225
 msgid ""
 "incus file create foo/bar\n"
 "   To create a file /bar in the foo instance.\n"
@@ -10586,7 +10752,15 @@ msgstr ""
 "incus file create --type=symlink foo/bar baz\n"
 "\t   Para criar um link simbólico /bar na instância foo cujo alvo é baz."
 
-#: cmd/incus/file.go:901
+#: cmd/incus/file.go:1054
+msgid ""
+"incus file info foo/etc/hosts\n"
+"    Show information on the /etc/hosts file of instance \"foo\"."
+msgstr ""
+"incus file info foo/etc/hosts\n"
+"    Mostra informação no ficheiro /etc/hosts da instância \"foo\"."
+
+#: cmd/incus/file.go:1105
 msgid ""
 "incus file list foo/etc\n"
 "    List the files in the /etc directory of instance \"foo\"."
@@ -10594,7 +10768,7 @@ msgstr ""
 "incus file list foo/etc\n"
 "    Lista os ficheiros no diretório /etc da instância \"foo\"."
 
-#: cmd/incus/file.go:962
+#: cmd/incus/file.go:1166
 msgid ""
 "incus file mount foo/root fooroot\n"
 "   To mount /root from the instance foo onto the local fooroot directory.\n"
@@ -10609,7 +10783,7 @@ msgstr ""
 "   Para arrancar uma escuta SSH SFTP para o sistema de ficheiros raiz da "
 "instância foo."
 
-#: cmd/incus/file.go:432
+#: cmd/incus/file.go:551
 msgid ""
 "incus file pull foo/etc/hosts .\n"
 "   To pull /etc/hosts from the instance and write it to the current "
@@ -10620,12 +10794,12 @@ msgid ""
 "output."
 msgstr ""
 "incus file pull foo/etc/hosts .\n"
-"   Para puxar /etc/hosts da instância e escrevê-lo no directório atual.\n"
+"   Para puxar /etc/hosts da instância e escreve-lo no directório atual.\n"
 "\n"
 "incus file pull foo/etc/hosts -\n"
-"   Para puxar /etc/hosts da instância e escrevê-lo na saída standard."
+"   Para puxar /etc/hosts da instância e escreve-lo na saída standard."
 
-#: cmd/incus/file.go:659
+#: cmd/incus/file.go:799
 msgid ""
 "incus file push /etc/hosts foo/etc/hosts\n"
 "   To push /etc/hosts into the instance \"foo\".\n"
@@ -10638,7 +10812,7 @@ msgstr ""
 "   Para empurrar /etc/hosts para a instância \"foo\".\n"
 "\n"
 "echo \"Hello world\" | incus file push - foo/root/test\n"
-"   Para ler \"Hello world\" a partir da entrada standard e escrevê-lo em /"
+"   Para ler \"Hello world\" a partir da entrada standard e escreve-lo em /"
 "root/test na instância \"foo\"."
 
 #: cmd/incus/image.go:399
@@ -10655,7 +10829,7 @@ msgstr ""
 "incus image edit <imagem> < image.yaml\n"
 "    Carrega as propriedades da imagem a partir dum ficheiro YAML"
 
-#: cmd/incus/import.go:36
+#: cmd/incus/import.go:37
 msgid ""
 "incus import backup0.tar.gz\n"
 "    Create a new instance using backup0.tar.gz as the source.\n"
@@ -10672,7 +10846,11 @@ msgid ""
 "device to match the local network.\n"
 "\n"
 "incus import backup0.tar.gz -c boot.autostart=true\n"
-"    Create a new instance, overriding one of its configuration keys."
+"    Create a new instance, overriding one of its configuration keys.\n"
+"\n"
+"incus import backup0.tar.gz u3 --copy\n"
+"    Create a new instance named u3 with a new identity, alongside the "
+"instance the backup was made from."
 msgstr ""
 "incus import backup0.tar.gz\n"
 "    Cria uma nova instância usando backup0.tar.gz como fonte.\n"
@@ -10690,7 +10868,11 @@ msgstr ""
 "\n"
 "incus import backup0.tar.gz -c boot.autostart=true\n"
 "    Cria uma nova instância, sobrescrevendo uma das suas chaves de "
-"configuração."
+"configuração.\n"
+"\n"
+"incus import backup0.tar.gz u3 --copy\n"
+"    Cria uma nova instância chamada u3 com uma nova identidade, juntamente à "
+"instância de onde a salvaguarda foi feita."
 
 #: cmd/incus/info.go:46
 msgid ""
@@ -10777,7 +10959,7 @@ msgstr ""
 "  Lista instâncias com o seu estado de funcionamento e comentário de "
 "utilizador."
 
-#: cmd/incus/low_level.go:219
+#: cmd/incus/low_level.go:221
 msgid ""
 "incus low-level dump-memory vm1 memory-dump.elf --format=elf\n"
 "    Creates an ELF format memory dump of the vm1 instance."
@@ -11111,7 +11293,7 @@ msgstr ""
 "Incus-mode: 0600\" /1.0/instances/c1/files?path=/root/f.txt\n"
 "    Envia um ficheiro para instância local \"c1\"."
 
-#: cmd/incus/remote.go:1761
+#: cmd/incus/remote.go:1727
 msgid ""
 "incus remote set-keepalive my-remote 30\n"
 "    Set a keepalive with 30 seconds timeout for my-remote\n"
@@ -11293,7 +11475,7 @@ msgstr ""
 "    Edita contentor de volume de armazenamento \"c1\" na pool \"default\" "
 "usando o conteúdo de volume.yaml"
 
-#: cmd/incus/storage_volume_file.go:102
+#: cmd/incus/storage_volume_file.go:210
 msgid ""
 "incus storage volume file create foo bar/baz\n"
 "   To create a file baz in the bar volume on the foo pool.\n"
@@ -11309,7 +11491,15 @@ msgstr ""
 "   Para criar um link simbólico qux no volume de armazenamento bar no pool "
 "foo cujo alvo é baz."
 
-#: cmd/incus/storage_volume_file.go:335
+#: cmd/incus/storage_volume_file.go:446
+msgid ""
+"incus storage volume file info default vol1/data/foo\n"
+"    Show information on the data/foo file of custom volume \"vol1\"."
+msgstr ""
+"incus storage volume file info default vol1/data/foo\n"
+"    Mostra informação no ficheiro data/foo do volume personalizado \"vol1\"."
+
+#: cmd/incus/storage_volume_file.go:497
 msgid ""
 "incus storage volume file list default vol1/data\n"
 "    List the files in the data directory of custom volume \"vol1\"."
@@ -11318,7 +11508,7 @@ msgstr ""
 "    Lista os ficheiros no diretório de dados do volume personalizado "
 "\"vol1\"."
 
-#: cmd/incus/storage_volume_file.go:396
+#: cmd/incus/storage_volume_file.go:558
 msgid ""
 "incus storage volume file mount mypool myvolume localdir\n"
 "   To mount the storage volume myvolume from pool mypool onto the local "
@@ -11336,7 +11526,7 @@ msgstr ""
 "   Para arrancar uma escuta SSH SFTP par ao volume de armazenamento myvolume "
 "da pool mypool."
 
-#: cmd/incus/storage_volume_file.go:568
+#: cmd/incus/storage_volume_file.go:730
 msgid ""
 "incus storage volume file pull local v1/etc/hosts .\n"
 "   To pull /etc/hosts from the custom volume \"v1\" and write it to the "
@@ -11347,14 +11537,14 @@ msgid ""
 "standard output."
 msgstr ""
 "incus storage volume file pull local v1/etc/hosts .\n"
-"   Para puxar /etc/hosts do volume personalizado \"v1\" e escrevê-lo no "
+"   Para puxar /etc/hosts do volume personalizado \"v1\" e escreve-lo no "
 "diretório atual.\n"
 "\n"
 "incus storage volume file pull local v1/etc/hosts -\n"
 "   Para puxar /etc/hosts do volume personalizado \"v1\" e escrever o seu "
 "resultado na saída standard."
 
-#: cmd/incus/storage_volume_file.go:762
+#: cmd/incus/storage_volume_file.go:930
 msgid ""
 "incus storage volume file push /etc/hosts local v1/etc/hosts\n"
 "   To push /etc/hosts into the custom volume \"v1\".\n"
@@ -11367,7 +11557,7 @@ msgstr ""
 "   Para empurrar /etc/hosts para o volume personalizado \"v1\".\n"
 "\n"
 "echo \"Hello world\" | incus storage volume file push - local v1/test\n"
-"   Para ler \"Hello world\" a partir da entrada standard e escrevê-lo em "
+"   Para ler \"Hello world\" a partir da entrada standard e escreve-lo em "
 "test no volume \"v1\"."
 
 #: cmd/incus/storage_volume.go:1168
@@ -11533,7 +11723,7 @@ msgstr "tempo limite de manter vivo"
 msgid "key"
 msgstr "chave"
 
-#: cmd/incus/remote.go:1316
+#: cmd/incus/remote.go:1291
 msgid "last"
 msgstr "último"
 
@@ -11549,7 +11739,7 @@ msgstr "porto de escuta"
 msgid "member"
 msgstr "membro"
 
-#: cmd/incus/remote.go:716
+#: cmd/incus/remote.go:705
 msgid "n"
 msgstr "n"
 
@@ -11587,7 +11777,7 @@ msgstr "no_color tem de ser booleano"
 msgid "not enough arguments; expected a value for %s"
 msgstr "argumentos insuficientes; esperado um valor para %s"
 
-#: cmd/incus/remote.go:708
+#: cmd/incus/remote.go:697
 msgid "ok (y/n/[fingerprint])?"
 msgstr "ok (s/n/[impressão digital])?"
 
@@ -11677,7 +11867,7 @@ msgstr "sshfs parou"
 msgid "sshfs mounting %q on %q"
 msgstr "sshfs a montar %q em %q"
 
-#: cmd/incus/file.go:763
+#: cmd/incus/file.go:907
 msgid "stdin can only be used once, with no other source arguments"
 msgstr "stdin só pode ser usado uma vez, sem nenhuns outros argumentos fonte"
 
@@ -11698,7 +11888,7 @@ msgstr "alvo %s"
 msgid "template"
 msgstr "modelo"
 
-#: cmd/incus/remote.go:132 cmd/incus/usage/usage.go:871
+#: cmd/incus/remote.go:133 cmd/incus/usage/usage.go:871
 msgid "token"
 msgstr "testemunho"
 
@@ -11773,11 +11963,11 @@ msgstr "com --all-remotes"
 msgid "with --expanded"
 msgstr "com --expanded"
 
-#: cmd/incus/remote.go:718
+#: cmd/incus/remote.go:707
 msgid "y"
 msgstr "s"
 
-#: cmd/incus/cluster.go:642 cmd/incus/delete.go:56 cmd/incus/image.go:967
+#: cmd/incus/cluster.go:643 cmd/incus/delete.go:56 cmd/incus/image.go:967
 #: cmd/incus/image.go:972 cmd/incus/image.go:1142 cmd/incus/project.go:220
 #: cmd/incus/snapshot.go:280
 msgid "yes"
@@ -11791,6 +11981,30 @@ msgstr "zona"
 #, c-format
 msgid "“%s”"
 msgstr "“%s”"
+
+#, c-format
+#~ msgid "Could not close server cert file %q: %w"
+#~ msgstr "Não pode fechar o ficheiro de certificação do servidor %q: %w"
+
+#~ msgid "Could not create client cert dir"
+#~ msgstr "Incapaz de criar o directório de certificado do cliente"
+
+#~ msgid "Could not create server cert dir"
+#~ msgstr "Incapaz de criar o directório de certificado do servidor"
+
+#, c-format
+#~ msgid "Failed to close server cert file %q: %w"
+#~ msgstr "Falhou ao fechar ficheiro de certificado de servidor %q: %w"
+
+#, c-format
+#~ msgid "Failed to create %q: %w"
+#~ msgstr "Falhou ao criar %q: %w"
+
+#~ msgid "Remote names may not contain colons or equal signs"
+#~ msgstr "Nomes remotos não podem conter dois pontos nem sinais de igual"
+
+#~ msgid "Remote names may not contain equal signs"
+#~ msgstr "Nomes remotos não podem conter sinais de igual"
 
 #, c-format
 #~ msgid "Empty column entry (redundant, leading or trailing command) in '%s'"

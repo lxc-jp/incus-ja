@@ -20,6 +20,10 @@ test_remote_url() {
         # an invalid protocol returns an error
         ! incus_remote remote add test "${url}" --accept-certificate --token foo --protocol foo || false
 
+        # a name that isn't a plain file name returns an error
+        ! incus_remote remote add ../test "${url}" --protocol=simplestreams || false
+        ! incus_remote remote add foo/test "${url}" --protocol=simplestreams || false
+
         if echo "${url}" | grep -q linuxcontainers.org; then
             incus_remote remote add test "${url}" --protocol=simplestreams
         else
@@ -299,6 +303,10 @@ test_remote_admin() {
     incus_remote query --raw "foo:/internal/debug/pprof/heap?debug=1" | grep -F "heap profile:"
     incus_remote query --raw foo:/internal/debug/pprof/ | grep -F "goroutine"
     [ "$(curl -k -s "https://${INCUS_ADDR}/internal/debug/pprof/heap" | jq '.error_code')" -eq 403 ]
+
+    # The held locks are served to trusted clients only.
+    incus_remote query foo:/internal/debug/locks | jq -e '(.instance_operations | type) == "array" and (.named | type) == "array"'
+    [ "$(curl -k -s "https://${INCUS_ADDR}/internal/debug/locks" | jq '.error_code')" -eq 403 ]
 
     incus_remote remote set-default foo
     [ "$(incus_remote remote get-default)" = "foo" ]

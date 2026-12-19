@@ -134,13 +134,13 @@ table {{.family}} {{.namespace}} {
 }
 `))
 
+// nftablesNetACLSetup doesn't flush the acl chain, nftablesNetACLRules replaces its rules atomically.
 var nftablesNetACLSetup = template.Must(template.New("nftablesNetACLSetup").Parse(`
 add table {{.family}} {{.namespace}}
 add chain {{.family}} {{.namespace}} acl{{.chainSeparator}}{{.networkName}}
 add chain {{.family}} {{.namespace}} aclin{{.chainSeparator}}{{.networkName}} {type filter hook input priority filter; policy accept;}
 add chain {{.family}} {{.namespace}} aclout{{.chainSeparator}}{{.networkName}} {type filter hook output priority filter; policy accept;}
 add chain {{.family}} {{.namespace}} aclfwd{{.chainSeparator}}{{.networkName}} {type filter hook forward priority filter; policy accept;}
-flush chain {{.family}} {{.namespace}} acl{{.chainSeparator}}{{.networkName}}
 flush chain {{.family}} {{.namespace}} aclin{{.chainSeparator}}{{.networkName}}
 flush chain {{.family}} {{.namespace}} aclout{{.chainSeparator}}{{.networkName}}
 flush chain {{.family}} {{.namespace}} aclfwd{{.chainSeparator}}{{.networkName}}
@@ -199,14 +199,47 @@ table {{.family}} {{.namespace}} {
 }
 `))
 
-// nftablesInstanceSrcMACFilter drops frames whose source MAC isn't the instance's. It hooks the
-// device's own ingress, which runs before the bridge records where a frame came from, so a
-// spoofed source can't be learned on this port.
+// nftablesInstanceSrcMACFilter drops frames whose source MAC or IP addresses aren't the instance's.
+// It hooks the device's own ingress, which runs before the bridge records where a frame came from, so a
+// spoofed source can't be learned on this port. It is also the only filter seeing the traffic of an
+// Open vSwitch port, so it carries the same source checks as the input chain of nftablesInstanceBridgeFilter.
 var nftablesInstanceSrcMACFilter = template.Must(template.New("nftablesInstanceSrcMACFilter").Parse(`
 chain srcmac{{.chainSeparator}}{{.deviceLabel}} {
 	type filter hook ingress device "{{.hostName}}" priority -100; policy accept;
 
+	# MAC filtering
 	ether saddr != {{.hwAddr}} drop
+	ether type arp arp saddr ether != {{.hwAddr}} drop
+	ether type ip6 icmpv6 type 136 @nh,528,48 != {{.hwAddrHex}} drop
+	ether type ip ip frag-off & 0x2000 != 0 udp dport 67 drop
+	ether type ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
+
+	{{ if .filterUnwantedFrames }}
+	ether type != {arp, ip, ip6} drop
+	{{ end }}
+
+	# IPv4 filtering
+	{{ if .ipv4NetsList }}
+	ether type ip ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp dport 67 accept
+	ether type arp arp saddr ip != { {{.ipv4NetsList}} } drop
+	ether type ip ip saddr != { {{.ipv4NetsList}} } drop
+	{{ end }}
+	{{ if .ipv4FilterAll }}
+	ether type arp drop
+	ether type ip drop
+	{{ end }}
+
+	# IPv6 filtering
+	{{ if .ipv6NetsList }}
+	ether type ip6 ip6 saddr fe80::/10 ip6 daddr ff02::1:2 udp dport 547 accept
+	ether type ip6 ip6 saddr fe80::/10 ip6 daddr ff02::2 icmpv6 type 133 accept
+	ether type ip6 icmpv6 type 134 drop
+	ether type ip6 icmpv6 type 136 {{.ipv6NetsPrefixList}} drop
+	ether type ip6 ip6 saddr != { {{.ipv6NetsList}} } drop
+	{{ end }}
+	{{ if .ipv6FilterAll }}
+	ether type ip6 drop
+	{{ end }}
 }
 `))
 
@@ -225,50 +258,51 @@ chain in{{.chainSeparator}}{{.deviceLabel}} {
 	# MAC filtering
 	{{ if .macFiltering }}
 	iifname "{{.hostName}}" ether saddr != {{.hwAddr}} drop
-	iifname "{{.hostName}}" ether type arp arp saddr ether != {{.hwAddr}} drop
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 @nh,528,48 != {{.hwAddrHex}} drop
-	iifname "{{.hostName}}" ether type ip ip frag-off & 0x2000 != 0 udp dport 67 drop
-	iifname "{{.hostName}}" ether type ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" meta protocol arp arp saddr ether != {{.hwAddr}} drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 136 @th,208,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" meta protocol ip ip frag-off & 0x2000 != 0 udp dport 67 drop
+	iifname "{{.hostName}}" meta protocol ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
 	{{ end }}
 
 	{{ if .filterUnwantedFrames }}
-	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
+	iifname "{{.hostName}}" meta protocol != {arp, ip, ip6} drop
 	{{ end }}
 
 	{{ if or .aclInDropRules .aclInRejectRules .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRule .ipv4NetsList }}
-	iifname "{{.hostName}}" ether type ip ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp dport 67 accept
+	iifname "{{.hostName}}" meta protocol ip ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp dport 67 accept
 	{{ end }}
 
 	# IPv4 filtering
 	{{ if .ipv4NetsList }}
-	iifname "{{.hostName}}" ether type arp arp saddr ip != { {{.ipv4NetsList}} } drop
-	iifname "{{.hostName}}" ether type ip ip saddr != { {{.ipv4NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol arp arp saddr ip != { {{.ipv4NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol ip ip saddr != { {{.ipv4NetsList}} } drop
 	{{ end }}
 	{{ if .ipv4FilterAll }}
-	iifname "{{.hostName}}" ether type arp drop
-	iifname "{{.hostName}}" ether type ip drop
-	{{ end }}
-
-	{{ if or .aclInDropRules .aclInRejectRules .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRule .ipv6NetsList }}
-	iifname "{{.hostName}}" ether type ip6 ip6 saddr fe80::/10 ip6 daddr ff02::1:2 udp dport 547 accept
-	iifname "{{.hostName}}" ether type ip6 ip6 saddr fe80::/10 ip6 daddr ff02::2 icmpv6 type 133 accept
+	iifname "{{.hostName}}" meta protocol arp drop
+	iifname "{{.hostName}}" meta protocol ip drop
 	{{ end }}
 
 	# IPv6 filtering
 	{{ if .ipv6NetsList }}
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 134 drop
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 {{.ipv6NetsPrefixList}} drop
-	iifname "{{.hostName}}" ether type ip6 ip6 saddr != { {{.ipv6NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 134 drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 136 {{.ipv6NetsPrefixList}} drop
+	iifname "{{.hostName}}" meta protocol ip6 ip6 saddr != { {{.ipv6NetsList}} } drop
 	{{ end }}
 	{{ if .ipv6FilterAll }}
-	iifname "{{.hostName}}" ether type ip6 drop
+	iifname "{{.hostName}}" meta protocol ip6 drop
 	{{ end }}
 
 	{{ if or .aclInDropRules .aclInRejectRules .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRule }}
+	# ACL rules can only classify ARP, IPv4 and IPv6 frames
+	iifname "{{.hostName}}" meta protocol != {arp, ip, ip6} drop
+
 	ct state established,related accept
 
-	iifname "{{.hostName}}" ether type arp accept
+	iifname "{{.hostName}}" meta protocol arp accept
 	iifname "{{.hostName}}" ip6 nexthdr ipv6-icmp icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+
+	iifname "{{.hostName}}" meta protocol ip6 ip6 saddr fe80::/10 ip6 daddr ff02::1:2 udp dport 547 accept
+	iifname "{{.hostName}}" meta protocol ip6 ip6 saddr fe80::/10 ip6 daddr ff02::2 icmpv6 type 133 accept
 
 	{{ if .dnsIPv4 }}
 	{{ range .dnsIPv4 }}
@@ -283,7 +317,6 @@ chain in{{.chainSeparator}}{{.deviceLabel}} {
 	iifname "{{$.hostName}}" ip6 daddr "{{.}}" udp dport 53 accept
 	{{ end }}
 	{{ end }}
-
 	{{ end }}
 
 	# ACLs
@@ -306,39 +339,43 @@ chain fwd{{.chainSeparator}}{{.deviceLabel}} {
 	# MAC filtering
 	{{ if .macFiltering }}
 	iifname "{{.hostName}}" ether saddr != {{.hwAddr}} drop
-	iifname "{{.hostName}}" ether type arp arp saddr ether != {{.hwAddr}} drop
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 @nh,528,48 != {{.hwAddrHex}} drop
-	iifname "{{.hostName}}" ether type ip ip frag-off & 0x2000 != 0 udp dport 67 drop
-	iifname "{{.hostName}}" ether type ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" meta protocol arp arp saddr ether != {{.hwAddr}} drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 136 @th,208,48 != {{.hwAddrHex}} drop
+	iifname "{{.hostName}}" meta protocol ip ip frag-off & 0x2000 != 0 udp dport 67 drop
+	iifname "{{.hostName}}" meta protocol ip udp dport 67 @th,288,48 != {{.hwAddrHex}} drop
 	{{ end }}
 
 	{{ if .filterUnwantedFrames }}
-	iifname "{{.hostName}}" ether type != {arp, ip, ip6} drop
+	iifname "{{.hostName}}" meta protocol != {arp, ip, ip6} drop
 	{{ end }}
 
 	# IPv4 filtering
 	{{ if .ipv4NetsList }}
-	iifname "{{.hostName}}" ether type ip ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp dport 67 accept
-	iifname "{{.hostName}}" ether type arp arp saddr ip != { {{.ipv4NetsList}} } drop
-	iifname "{{.hostName}}" ether type ip ip saddr != { {{.ipv4NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol ip ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp dport 67 accept
+	iifname "{{.hostName}}" meta protocol arp arp saddr ip != { {{.ipv4NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol ip ip saddr != { {{.ipv4NetsList}} } drop
 	{{ end }}
 	{{ if .ipv4FilterAll }}
-	iifname "{{.hostName}}" ether type arp drop
-	iifname "{{.hostName}}" ether type ip drop
+	iifname "{{.hostName}}" meta protocol arp drop
+	iifname "{{.hostName}}" meta protocol ip drop
 	{{ end }}
 
 	# IPv6 filtering
 	{{ if .ipv6NetsList }}
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 134 drop
-	iifname "{{.hostName}}" ether type ip6 icmpv6 type 136 {{.ipv6NetsPrefixList}} drop
-	iifname "{{.hostName}}" ether type ip6 ip6 saddr != { {{.ipv6NetsList}} } drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 134 drop
+	iifname "{{.hostName}}" meta protocol ip6 icmpv6 type 136 {{.ipv6NetsPrefixList}} drop
+	iifname "{{.hostName}}" meta protocol ip6 ip6 saddr != { {{.ipv6NetsList}} } drop
 	{{ end }}
 	{{ if .ipv6FilterAll }}
-	iifname "{{.hostName}}" ether type ip6 drop
+	iifname "{{.hostName}}" meta protocol ip6 drop
 	{{ end }}
 
 	# Network ACLs
 	{{ if or .aclInDropRules .aclInRejectRulesConverted .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRuleConverted .aclOutDefaultRule }}
+	# ACL rules can only classify ARP, IPv4 and IPv6 frames
+	iifname "{{.hostName}}" meta protocol != {arp, ip, ip6} drop
+	oifname "{{.hostName}}" meta protocol != {arp, ip, ip6} drop
+
 	ct state established,related accept
 	{{ end }}
 
@@ -363,9 +400,9 @@ chain fwd{{.chainSeparator}}{{.deviceLabel}} {
 	{{ end }}
 
 	{{ if or .aclInDropRules .aclInRejectRulesConverted .aclInAcceptRules .aclOutDropRules .aclOutAcceptRules .aclInDefaultRuleConverted .aclOutDefaultRule }}
-	iifname "{{.hostName}}" ether type arp accept
+	iifname "{{.hostName}}" meta protocol arp accept
 	iifname "{{.hostName}}" ip6 nexthdr ipv6-icmp icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
-	oifname "{{.hostName}}" ether type arp accept
+	oifname "{{.hostName}}" meta protocol arp accept
 	oifname "{{.hostName}}" ip6 nexthdr ipv6-icmp icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
 	{{ end }}
 
@@ -381,7 +418,7 @@ chain out{{.chainSeparator}}{{.deviceLabel}} {
 	# Basic connectivity
 	ct state established,related accept
 
-	oifname "{{.hostName}}" ether type arp accept
+	oifname "{{.hostName}}" meta protocol arp accept
 	oifname "{{.hostName}}" ip6 nexthdr ipv6-icmp icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
 
 	oifname "{{.hostName}}" udp sport 67 udp dport 68 accept

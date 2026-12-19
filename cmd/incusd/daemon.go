@@ -100,6 +100,12 @@ type Daemon struct {
 	bgp         *bgp.Server
 	dns         *dns.Server
 
+	// Serialize refreshes of clientCerts from the database.
+	clientCertsMutex sync.Mutex
+
+	// Trust store entries known to be issued by the PKI.
+	pkiTrust pkiTrust
+
 	// Event servers
 	devIncusEvents   *events.DevIncusServer
 	events           *events.Server
@@ -146,6 +152,9 @@ type Daemon struct {
 	shutdownCtx    context.Context    // Cancelled when shutdown starts.
 	shutdownCancel context.CancelFunc // Cancels the shutdownCtx to indicate shutdown starting.
 	shutdownDoneCh chan error         // Receives the result of the d.Stop() function and tells the daemon to end.
+
+	hostShutdownCtx    context.Context    // Cancelled when the instances are being stopped along with the server.
+	hostShutdownCancel context.CancelFunc // Cancels the hostShutdownCtx.
 
 	shutdownForceCtx    context.Context    // Cancelled when the shutdown should stop waiting on operations and instances.
 	shutdownForceCancel context.CancelFunc // Cancels the shutdownForceCtx to force the shutdown.
@@ -208,6 +217,7 @@ func newDaemon(config *DaemonConfig, osInfo *sys.OS) *Daemon {
 	devIncusEvents := events.NewDevIncusServer(daemon.Debug, daemon.Verbose)
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	shutdownForceCtx, shutdownForceCancel := context.WithCancel(context.Background())
+	hostShutdownCtx, hostShutdownCancel := context.WithCancel(context.Background())
 
 	d := &Daemon{
 		clientCerts:    &certificate.Cache{},
@@ -222,6 +232,9 @@ func newDaemon(config *DaemonConfig, osInfo *sys.OS) *Daemon {
 		shutdownCtx:    shutdownCtx,
 		shutdownCancel: shutdownCancel,
 		shutdownDoneCh: make(chan error),
+
+		hostShutdownCtx:    hostShutdownCtx,
+		hostShutdownCancel: hostShutdownCancel,
 
 		shutdownForceCtx:    shutdownForceCtx,
 		shutdownForceCancel: shutdownForceCancel,
@@ -389,6 +402,11 @@ func allowPermission(objectType auth.ObjectType, entitlement auth.Entitlement, m
 				return nil
 			})
 			if err != nil {
+				// Fail closed unless the project doesn't exist, as nothing is inherited through it.
+				if !response.IsNotFoundError(err) {
+					expandProjectErr = err
+				}
+
 				return projectName
 			}
 
@@ -538,10 +556,11 @@ func allowPermission(objectType auth.ObjectType, entitlement auth.Entitlement, m
 			return response.SmartError(err)
 		}
 
-		// Objects inherited from another project are served with the requested project's restrictions and
-		// data, so also require access to that project (project endpoints take it from their own path).
+		// Objects inherited from another project are served or created with the requested project's restrictions
+		// and data, so also require access to that project (/1.0/projects/{name} takes it from its own path).
 		requestProjectName := request.ProjectParam(r)
-		if objectType != auth.ObjectTypeProject && objectName.Project() != "" && objectName.Project() != requestProjectName {
+		projectFromPath := objectType == auth.ObjectTypeProject && len(muxVars) > 0
+		if !projectFromPath && objectName.Project() != "" && objectName.Project() != requestProjectName {
 			err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectProject(requestProjectName), auth.EntitlementCanView)
 			if err != nil {
 				return response.SmartError(err)
@@ -587,9 +606,56 @@ func (d *Daemon) getTrustedCertificates() (map[certificate.Type]map[string]x509.
 	}
 
 	// If in PKI mode, filter certificates that aren't trusted by the CA.
-	certPool, err := localtls.ReadCerts(internalUtil.VarPath("server.ca"))
+	bundle, err := os.ReadFile(internalUtil.VarPath("server.ca"))
 	if err != nil {
 		return nil, err
+	}
+
+	err = d.pkiTrust.filter(certs, bundle, time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	return certs, nil
+}
+
+// pkiTrust records which trust store entries are issued by the PKI.
+type pkiTrust struct {
+	mu sync.Mutex
+
+	// Content of server.ca and the CA certificates it holds.
+	bundle []byte
+	roots  *x509.CertPool
+
+	// Whether a certificate is issued by the PKI, by fingerprint.
+	issued map[string]bool
+
+	// When the certificates started being recorded.
+	since time.Time
+}
+
+// pkiTrustLifetime is how long a certificate goes without being verified again.
+const pkiTrustLifetime = time.Minute
+
+// filter removes the non-server certificates which aren't issued by the PKI as of the given time.
+func (p *pkiTrust) filter(certs map[certificate.Type]map[string]x509.Certificate, bundle []byte, now time.Time) error {
+	// Concurrent requests wait here rather than each verify the same certificates.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	// Start over if server.ca changed, and regularly as certificates also expire.
+	if !bytes.Equal(p.bundle, bundle) || now.Before(p.since) || now.Sub(p.since) > pkiTrustLifetime {
+		roots := x509.NewCertPool()
+
+		ok := roots.AppendCertsFromPEM(bundle)
+		if !ok {
+			return errors.New("Invalid certificate bundle file")
+		}
+
+		p.bundle = bundle
+		p.roots = roots
+		p.issued = map[string]bool{}
+		p.since = now
 	}
 
 	for certType, certEntries := range certs {
@@ -598,18 +664,26 @@ func (d *Daemon) getTrustedCertificates() (map[certificate.Type]map[string]x509.
 		}
 
 		for name, entry := range certEntries {
-			_, err := entry.Verify(x509.VerifyOptions{
-				Roots:     certPool,
-				KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-			})
-			if err != nil {
+			ok, known := p.issued[name]
+			if !known {
+				_, err := entry.Verify(x509.VerifyOptions{
+					Roots:       p.roots,
+					CurrentTime: now,
+					KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+				})
+
+				ok = err == nil
+				p.issued[name] = ok
+			}
+
+			if !ok {
 				// Skip certificates that aren't signed by the PKI.
 				delete(certs[certType], name)
 			}
 		}
 	}
 
-	return certs, nil
+	return nil
 }
 
 // Authenticate validates an incoming http Request
@@ -620,6 +694,20 @@ func (d *Daemon) getTrustedCertificates() (map[certificate.Type]map[string]x509.
 // Returns whether trusted or not, the username (or certificate fingerprint) of the trusted client, and the type of
 // client that has been authenticated (cluster, unix, or tls).
 func (d *Daemon) Authenticate(w http.ResponseWriter, r *http.Request) (bool, string, string, map[string]any, error) {
+	// Reuse the result when the request was already authenticated.
+	protocol, okProtocol := r.Context().Value(request.CtxProtocol).(string)
+	username, okUsername := r.Context().Value(request.CtxUsername).(string)
+	if okProtocol && okUsername {
+		var claims map[string]any
+
+		val, ok := r.Context().Value(request.CtxClaims).(map[string]any)
+		if ok {
+			claims = val
+		}
+
+		return true, username, protocol, claims, nil
+	}
+
 	trustedCerts, err := d.getTrustedCertificates()
 	if err != nil {
 		return false, "", "", nil, err
@@ -674,6 +762,11 @@ func (d *Daemon) Authenticate(w http.ResponseWriter, r *http.Request) (bool, str
 		return false, "", "", nil, errors.New("Cluster internal client isn't using trusted server certificate")
 	}
 
+	// Cluster joiner client coming from the network.
+	if isClusterJoiner(r) {
+		return false, "", "", nil, errors.New("Cluster joiner client isn't using the local socket")
+	}
+
 	// Bad query, no TLS found.
 	if r.TLS == nil {
 		return false, "", "", nil, errors.New("Bad/missing TLS on network query")
@@ -701,16 +794,28 @@ func (d *Daemon) Authenticate(w http.ResponseWriter, r *http.Request) (bool, str
 		return true, userName, api.AuthenticationMethodOIDC, claims, nil
 	}
 
+	// A certificate with its own trust store entry doesn't inherit from its issuer.
+	peerEntry := ""
+	if peerCert != nil {
+		peerEntry = d.trustStoreFingerprint(peerCert)
+	}
+
 	// Validate metrics TLS certificates.
 	if r.URL.Path == "/1.0/metrics" && peerCert != nil {
 		trusted, username := localUtil.CheckTrustState(*peerCert, trustedCerts[certificate.TypeMetrics], d.endpoints.NetworkCert(), trustCACertificates)
 		if trusted {
-			return true, d.trustStoreFingerprint(peerCert, username), api.AuthenticationMethodTLS, nil, nil
+			if peerEntry != "" {
+				username = peerEntry
+			}
+
+			return true, username, api.AuthenticationMethodTLS, nil, nil
 		}
 
-		trusted, username = localUtil.CheckTrustStateIssuer(r.TLS.PeerCertificates, trustedCerts[certificate.TypeMetrics], d.endpoints.NetworkCert())
-		if trusted {
-			return true, username, api.AuthenticationMethodTLS, nil, nil
+		if peerEntry == "" {
+			trusted, username = localUtil.CheckTrustStateIssuer(r.TLS.PeerCertificates, trustedCerts[certificate.TypeMetrics], d.endpoints.NetworkCert())
+			if trusted {
+				return true, username, api.AuthenticationMethodTLS, nil, nil
+			}
 		}
 	}
 
@@ -718,7 +823,10 @@ func (d *Daemon) Authenticate(w http.ResponseWriter, r *http.Request) (bool, str
 	if peerCert != nil {
 		trusted, username := localUtil.CheckTrustState(*peerCert, trustedCerts[certificate.TypeClient], d.endpoints.NetworkCert(), trustCACertificates)
 		if trusted {
-			username = d.trustStoreFingerprint(peerCert, username)
+			if peerEntry != "" {
+				username = peerEntry
+			}
+
 			_, isMetrics := trustedCerts[certificate.TypeMetrics][username]
 			if !isMetrics {
 				return true, username, api.AuthenticationMethodTLS, nil, nil
@@ -727,23 +835,24 @@ func (d *Daemon) Authenticate(w http.ResponseWriter, r *http.Request) (bool, str
 	}
 
 	// Validate TLS certificates issued by a trusted CA certificate.
-	trusted, username := localUtil.CheckTrustStateIssuer(r.TLS.PeerCertificates, trustedCerts[certificate.TypeClient], d.endpoints.NetworkCert())
-	_, isMetrics := trustedCerts[certificate.TypeMetrics][username]
-	if trusted && !isMetrics {
-		return true, username, api.AuthenticationMethodTLS, nil, nil
+	if peerEntry == "" {
+		trusted, username := localUtil.CheckTrustStateIssuer(r.TLS.PeerCertificates, trustedCerts[certificate.TypeClient], d.endpoints.NetworkCert())
+		if trusted {
+			return true, username, api.AuthenticationMethodTLS, nil, nil
+		}
 	}
 
 	// Reject unauthorized.
 	return false, "", "", nil, nil
 }
 
-// trustStoreFingerprint maps a CA-issued certificate to its trust store entry by what the CA signed,
-// so a re-encoded signature can't shed the entry's restrictions. Returns the presented fingerprint
-// when there is no matching entry.
-func (d *Daemon) trustStoreFingerprint(cert *x509.Certificate, fingerprint string) string {
+// trustStoreFingerprint returns the fingerprint of the certificate's trust store entry, matching on what
+// the issuer signed so a re-encoded signature can't shed the entry. Returns an empty string without one.
+func (d *Daemon) trustStoreFingerprint(cert *x509.Certificate) string {
 	certs := d.clientCerts.GetCertificates()
 	certTypes := []certificate.Type{certificate.TypeClient, certificate.TypeMetrics}
 
+	fingerprint := localtls.CertFingerprint(cert)
 	for _, certType := range certTypes {
 		_, ok := certs[certType][fingerprint]
 		if ok {
@@ -759,7 +868,7 @@ func (d *Daemon) trustStoreFingerprint(cert *x509.Certificate, fingerprint strin
 		}
 	}
 
-	return fingerprint
+	return ""
 }
 
 // State creates a new State instance linked to our internal db and os.
@@ -792,6 +901,7 @@ func (d *Daemon) State() *state.State {
 		Events:                 d.events,
 		Firewall:               d.firewall,
 		GlobalConfig:           globalConfig,
+		HostShutdownCtx:        d.hostShutdownCtx,
 		InstanceTypes:          instanceTypes,
 		LocalConfig:            localConfig,
 		OS:                     d.os,
@@ -889,7 +999,7 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 				}
 
 				// Allow select endpoints (unstable API but CLI supported).
-				if slices.Contains([]string{"debug/pprof/{name...}", "recover/import", "recover/validate", "server-certificate", "sql"}, c.Path) {
+				if slices.Contains([]string{"debug/locks", "debug/pprof/{name...}", "recover/import", "recover/validate", "server-certificate", "sql"}, c.Path) {
 					return true
 				}
 
@@ -909,7 +1019,7 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 			}
 		}
 
-		logCtx := logger.Ctx{"method": r.Method, "url": r.URL.RequestURI(), "ip": r.RemoteAddr, "protocol": protocol}
+		logCtx := logger.Ctx{"method": r.Method, "url": util.RedactURL(r.URL.RequestURI()), "ip": r.RemoteAddr, "protocol": protocol}
 		if protocol == "cluster" {
 			logCtx["fingerprint"] = username
 		} else {
@@ -923,6 +1033,9 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 			// Add authentication/authorization context data.
 			ctx := context.WithValue(r.Context(), request.CtxUsername, username)
 			ctx = context.WithValue(ctx, request.CtxProtocol, protocol)
+
+			// Parse the query string once rather than on every permission check.
+			ctx = request.WithQuery(ctx, r.URL.RawQuery)
 
 			if claims != nil {
 				ctx = context.WithValue(ctx, request.CtxClaims, claims)
@@ -942,6 +1055,7 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 				ctx = context.WithValue(ctx, request.CtxForwardedAddress, r.Header.Get(request.HeaderForwardedAddress))
 				ctx = context.WithValue(ctx, request.CtxForwardedUsername, r.Header.Get(request.HeaderForwardedUsername))
 				ctx = context.WithValue(ctx, request.CtxForwardedProtocol, r.Header.Get(request.HeaderForwardedProtocol))
+				ctx = context.WithValue(ctx, request.CtxForwardedUnixIsRoot, r.Header.Get(request.HeaderForwardedUnixIsRoot) == "true")
 
 				forwardedClaims := r.Header.Get(request.HeaderForwardedClaims)
 				if forwardedClaims != "" {
@@ -957,7 +1071,7 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 
 			r = r.WithContext(ctx)
 		} else if untrustedOk && r.Header.Get("X-Incus-authenticated") == "" {
-			logger.Debug(fmt.Sprintf("Allowing untrusted %s", r.Method), logger.Ctx{"url": r.URL.RequestURI(), "ip": r.RemoteAddr})
+			logger.Debug(fmt.Sprintf("Allowing untrusted %s", r.Method), logger.Ctx{"url": util.RedactURL(r.URL.RequestURI()), "ip": r.RemoteAddr})
 		} else {
 			if d.oidcVerifier != nil {
 				_ = d.oidcVerifier.WriteHeaders(w)
@@ -966,6 +1080,12 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 			logger.Warn("Rejecting request from untrusted client", logger.Ctx{"ip": r.RemoteAddr})
 			_ = response.Forbidden(nil).Render(w)
 			return
+		}
+
+		// The client decides when its body arrives, stop reading it once the client lost access.
+		if trusted && protocol == api.AuthenticationMethodTLS && r.Body != nil && r.Body != http.NoBody {
+			untrack := trackRequestBody(r, username)
+			defer untrack()
 		}
 
 		// Dump full request JSON when in debug mode
@@ -1031,8 +1151,7 @@ func (d *Daemon) createCmd(restAPI *http.ServeMux, apiVersion string, c APIEndpo
 			}
 
 			// Protect against CSRF when using UI with browser that supports Fetch metadata.
-			// Deny Sec-Fetch-Site when set to cross-origin or same-site.
-			if slices.Contains([]string{"cross-site", "same-site"}, r.Header.Get("Sec-Fetch-Site")) {
+			if isCrossSiteRequest(r) {
 				return response.ErrorResponse(http.StatusForbidden, "Forbidden Sec-Fetch-Site header value")
 			}
 
@@ -1529,7 +1648,7 @@ func (d *Daemon) init() error {
 
 	// Mount the storage pools.
 	logger.Infof("Initializing storage pools")
-	err = storageStartup(d.State)
+	err = storageStartup(d.State, d.stateReady.Done())
 	if err != nil {
 		return err
 	}
@@ -1708,7 +1827,7 @@ func (d *Daemon) init() error {
 	if !d.serverClustered || !d.db.Cluster.LocalNodeIsEvacuated() {
 		logger.Infof("Initializing networks")
 
-		err = networkStartup(d.State)
+		err = networkStartup(d.State, d.stateReady.Done())
 		if err != nil {
 			return err
 		}
@@ -1717,18 +1836,12 @@ func (d *Daemon) init() error {
 	// Setup tertiary listeners that may use managed network addresses and must be started after networks.
 	metricsAddress := d.localConfig.MetricsAddress()
 	if metricsAddress != "" {
-		err = d.endpoints.UpMetrics(metricsAddress)
-		if err != nil {
-			return err
-		}
+		d.endpoints.UpMetrics(metricsAddress)
 	}
 
 	storageBucketsAddress := d.localConfig.StorageBucketsAddress()
 	if storageBucketsAddress != "" {
-		err = d.endpoints.UpStorageBuckets(storageBucketsAddress)
-		if err != nil {
-			return err
-		}
+		d.endpoints.UpStorageBuckets(storageBucketsAddress)
 	}
 
 	// Load instance placement scriptlet.
@@ -1972,6 +2085,11 @@ func (d *Daemon) Stop(ctx context.Context, sig os.Signal) error {
 
 	s := d.State()
 
+	// Have the instances keep their power state so they get started back.
+	if sig == unix.SIGPWR {
+		d.hostShutdownCancel()
+	}
+
 	evacuated := false
 	if sig == unix.SIGPWR && d.serverClustered && s.GlobalConfig.ShutdownAction() == "evacuate" && !s.DB.Cluster.LocalNodeIsEvacuated() {
 		// Handle early evacuation before proceeding with shutdown.
@@ -2049,6 +2167,9 @@ func (d *Daemon) Stop(ctx context.Context, sig os.Signal) error {
 		logger.Info("Stopping daemon storage volumes")
 		done := make(chan struct{})
 		go func() {
+			// Don't leave diskless resources behind.
+			storageDrivers.LinstorFlushDetaches()
+
 			err := daemonStorageVolumesUnmount(s)
 			if err != nil {
 				logger.Error("Failed to unmount image and backup volumes", logger.Ctx{"err": err})

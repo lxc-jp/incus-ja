@@ -260,11 +260,12 @@ func (op *Operation) Request() *http.Request {
 }
 
 func (op *Operation) done() {
+	op.lock.Lock()
 	if op.readonly {
+		op.lock.Unlock()
 		return
 	}
 
-	op.lock.Lock()
 	op.readonly = true
 	op.onRun = nil
 	op.onCancel = nil
@@ -303,7 +304,7 @@ func (op *Operation) done() {
 			// Operations can be deleted from the database before the operation clean up go routine has
 			// run in cases where the project that the operation(s) are associated to is deleted first.
 			// So don't log warning if operation not found.
-			op.logger.Warn("Failed to delete operation", logger.Ctx{"status": op.status, "err": err})
+			op.logger.Warn("Failed to delete operation", logger.Ctx{"status": op.Status(), "err": err})
 		}
 	}()
 }
@@ -317,6 +318,7 @@ func (op *Operation) Start() error {
 	}
 
 	op.status = api.Running
+	op.updatedAt = time.Now()
 
 	// Capture the handler under the lock, done() clears it once the operation finishes.
 	onRun := op.onRun
@@ -332,8 +334,10 @@ func (op *Operation) Start() error {
 				op.running = false
 				if op.status == api.Cancelling || op.status == api.Cancelled {
 					op.status = api.Cancelled
+					op.updatedAt = time.Now()
 				} else {
 					op.status = api.Failure
+					op.updatedAt = time.Now()
 				}
 
 				op.err = err
@@ -353,6 +357,7 @@ func (op *Operation) Start() error {
 			op.lock.Lock()
 			op.running = false
 			op.status = api.Success
+			op.updatedAt = time.Now()
 			op.lock.Unlock()
 			op.done()
 
@@ -395,6 +400,7 @@ func (op *Operation) Cancel() (chan error, error) {
 
 	oldStatus := op.status
 	op.status = api.Cancelling
+	op.updatedAt = time.Now()
 	hasOnCancel := op.onCancel != nil
 	op.lock.Unlock()
 
@@ -415,6 +421,7 @@ func (op *Operation) Cancel() (chan error, error) {
 				op.lock.Lock()
 				if op.status == api.Cancelling {
 					op.status = oldStatus
+					op.updatedAt = time.Now()
 				}
 
 				op.lock.Unlock()
@@ -436,6 +443,7 @@ func (op *Operation) Cancel() (chan error, error) {
 			running := op.running
 			if op.status == api.Cancelling && !running {
 				op.status = api.Cancelled
+				op.updatedAt = time.Now()
 			}
 
 			op.lock.Unlock()
@@ -471,6 +479,7 @@ func (op *Operation) Cancel() (chan error, error) {
 		running := op.running
 		if op.status == api.Cancelling && !running {
 			op.status = api.Cancelled
+			op.updatedAt = time.Now()
 		}
 
 		op.lock.Unlock()
@@ -632,6 +641,9 @@ func (op *Operation) render(connectSecrets bool) (string, *api.Operation, error)
 func (op *Operation) Wait(ctx context.Context) error {
 	select {
 	case <-op.finished.Done():
+		op.lock.Lock()
+		defer op.lock.Unlock()
+
 		return op.err
 	case <-ctx.Done():
 		return ctx.Err()
@@ -793,6 +805,9 @@ func (op *Operation) Project() string {
 
 // Status returns the operation status.
 func (op *Operation) Status() api.StatusCode {
+	op.lock.Lock()
+	defer op.lock.Unlock()
+
 	return op.status
 }
 

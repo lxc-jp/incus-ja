@@ -148,6 +148,86 @@ func networkRemoveInterfaceIfNeeded(s *state.State, nic string, current instance
 	return network.InterfaceRemove(nic)
 }
 
+// networkNeighProxyDeleteIfNeeded deletes the neighbor proxy entries that no other started NIC uses.
+// The caller must hold networkCreateSharedDeviceLock.
+func networkNeighProxyDeleteIfNeeded(s *state.State, current instance.Instance, currentDevName string, entries ...ip.NeighProxy) error {
+	instances, err := instance.LoadNodeAll(s, instancetype.Any)
+	if err != nil {
+		return err
+	}
+
+	inUse := func(entry ip.NeighProxy) bool {
+		for _, inst := range instances {
+			isCurrent := inst.Name() == current.Name() && inst.Project().Name == current.Project().Name
+
+			for devName, dev := range inst.ExpandedDevices() {
+				if dev["type"] != "nic" || dev["parent"] == "" || (isCurrent && devName == currentDevName) {
+					continue
+				}
+
+				// Skip NICs that aren't started.
+				hostName := inst.ExpandedConfig()[fmt.Sprintf("volatile.%s.host_name", devName)]
+				if hostName == "" {
+					continue
+				}
+
+				// Only routed and ipvlan (l3s mode) NICs have neighbor proxy entries.
+				switch dev["nictype"] {
+				case "routed":
+					// A failed start leaves the volatile key behind, so check the interface too.
+					if !network.InterfaceExists(hostName) {
+						continue
+					}
+
+				case "ipvlan":
+					if dev["mode"] == ipvlanModeL2 {
+						continue
+					}
+
+				default:
+					continue
+				}
+
+				for _, key := range []string{"ipv4.address", "ipv6.address"} {
+					for _, addr := range util.SplitNTrimSpace(dev[key], ",", -1, true) {
+						address := net.ParseIP(addr)
+						if address == nil || !address.Equal(entry.Addr) {
+							continue
+						}
+
+						// Check if its entry for the address is on the same interface.
+						proxyDevName := network.GetHostDevice(dev["parent"], dev["vlan"])
+						if dev["nictype"] == "routed" {
+							proxyDevName = nicRoutedNeighProxyDevice(proxyDevName, address)
+						}
+
+						if proxyDevName == entry.DevName {
+							return true
+						}
+					}
+				}
+			}
+		}
+
+		return false
+	}
+
+	errs := []error{}
+
+	for _, entry := range entries {
+		if inUse(entry) {
+			continue
+		}
+
+		err := entry.Delete()
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
 // networkCreateVlanDeviceIfNeeded creates a VLAN device if doesn't already exist.
 func networkCreateVlanDeviceIfNeeded(s *state.State, parent string, vlanDevice string, vlanID string, gvrp bool) (string, error) {
 	if vlanID != "" {
@@ -746,6 +826,35 @@ func nicParseLimits(config deviceConfig.Device) (*nicLimits, error) {
 	return limits, nil
 }
 
+// Most entries the list options of routed and ipvlan NICs can have in restricted projects.
+const (
+	nicRestrictedMaxAddresses  = 256
+	nicRestrictedMaxRoutes     = 256
+	nicRestrictedMaxHostTables = 16
+)
+
+// nicValidateListLimits caps the entries of comma-delimited options for instances of restricted projects.
+func nicValidateListLimits(instConf instance.ConfigReader, config deviceConfig.Device, limit int, keys ...string) error {
+	if !util.IsTrue(instConf.Project().Config["restricted"]) {
+		return nil
+	}
+
+	for _, key := range keys {
+		count := 0
+		for entry := range strings.SplitSeq(config[key], ",") {
+			if strings.TrimSpace(entry) != "" {
+				count++
+			}
+		}
+
+		if count > limit {
+			return fmt.Errorf("Too many entries in %q (%d, restricted projects are limited to %d)", key, count, limit)
+		}
+	}
+
+	return nil
+}
+
 // nicValidateBurstLimits checks that the burst limits of a device are consistent with its sustained limits.
 func nicValidateBurstLimits(config deviceConfig.Device, burstRate bool) error {
 	limits, err := nicParseLimits(config)
@@ -829,7 +938,8 @@ func nicQdiscQueueCount(instConfig map[string]string) (int, error) {
 		return 0, err
 	}
 
-	return max(int(cpus), 2), nil
+	// Match the queue count of the QEMU driver.
+	return int(min(max(cpus, 2), 256)), nil
 }
 
 // networkSetupQdisc puts a qdisc in place, replacing any existing one at the same location.
@@ -1051,6 +1161,12 @@ func networkValidGatewayV6(value string) error {
 func bgpAddPrefix(d *deviceCommon, n network.Network, config map[string]string) error {
 	// BGP is only valid when tied to a managed network.
 	if config["network"] == "" {
+		return nil
+	}
+
+	// Don't export anything for an isolated OVN network, its external routes aren't validated.
+	ovnNetwork, ok := n.(ovnNet)
+	if ok && ovnNetwork.UplinkName() == "none" {
 		return nil
 	}
 
@@ -1319,14 +1435,12 @@ func networkSRIOVParentVFInfo(vfParent string, vfID int) (ip.VirtFuncInfo, error
 // If switchdev is in use, this additionally configures the VF representor.
 // The useSpoofCheck argument controls whether to use the spoof check feature for the VF on the parent device.
 // If this is false then "security.mac_filtering" must not be enabled.
-// Returns VF PCI device info and IOMMU group number for VMs.
-func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID int, volatile map[string]string, driver string) (pcidev.Device, uint64, error) {
-	var vfPCIDev pcidev.Device
-
+// Returns IOMMU group number for VMs.
+func networkSRIOVSetupVF(d deviceCommon, vfPCIDev pcidev.Device, vfParent string, vfDevice string, vfID int, volatile map[string]string, driver string) (uint64, error) {
 	// Retrieve VF settings from parent device.
 	vfInfo, err := networkSRIOVParentVFInfo(vfParent, vfID)
 	if err != nil {
-		return vfPCIDev, 0, err
+		return 0, err
 	}
 
 	reverter := revert.New()
@@ -1348,64 +1462,62 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 	volatile["host_name"] = vfDevice
 	volatile["last_state.created"] = "false" // Indicates don't delete device at stop time.
 
-	// Record properties of VF device.
-	err = networkSnapshotPhysicalNIC(volatile["host_name"], volatile)
-	if err != nil {
-		return vfPCIDev, 0, fmt.Errorf("Failed recording NIC %q settings: %w", volatile["host_name"], err)
+	// Record properties of VF device if it is recognized as a NIC.
+	if vfDevice != "" {
+		err = networkSnapshotPhysicalNIC(volatile["host_name"], volatile)
+		if err != nil {
+			return 0, fmt.Errorf("Failed recording NIC %q settings: %w", volatile["host_name"], err)
+		}
 	}
 
-	// Get VF device's PCI Slot Name so we can unbind and rebind it from the host.
-	vfPCIDev, err = network.SRIOVGetVFDevicePCISlot(vfParent, volatile["last_state.vf.id"])
+	// Unbind the VF if needed.
+	rev, bound, err := pcidev.PreInit(vfPCIDev, driver)
 	if err != nil {
-		return vfPCIDev, 0, fmt.Errorf("Failed getting PCI slot for VF %q: %w", volatile["last_state.vf.id"], err)
+		return 0, err
 	}
 
-	// Unbind VF device from the host so that the settings will take effect when we rebind it.
-	err = pcidev.DeviceUnbind(vfPCIDev)
-	if err != nil {
-		return vfPCIDev, 0, err
+	if rev != nil {
+		reverter.Add(rev)
 	}
-
-	reverter.Add(func() { _ = pcidev.DeviceProbe(vfPCIDev) })
 
 	// Check if the PF is in switchdev mode.
 	var representor netlink.Link
-	if network.SRIOVSwitchdevEnabled(vfParent) && d.config["acceleration"] != "vdpa" {
+	if network.SRIOVSwitchdevEnabled(vfParent) && d.config["acceleration"] != pcidev.AccelerationVDPA {
 		switchID, pfID, err := network.SRIOVGetSwitchAndPFID(vfParent)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		nics, err := os.ReadDir("/sys/class/net")
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		representorPort := network.SRIOVFindRepresentorPort(nics, switchID, pfID, vfID)
 		if representorPort == "" {
-			return vfPCIDev, 0, fmt.Errorf("No representor found for VF %d on %q", vfID, vfParent)
+			return 0, fmt.Errorf("No representor found for VF %d on %q", vfID, vfParent)
 		}
 
 		volatile["last_state.representor"] = representorPort
 		representor, err = netlink.LinkByName(representorPort)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		volatile["last_state.representor.up"] = strconv.FormatBool(representor.Attrs().Flags&net.FlagUp != 0)
 		masterIndex := representor.Attrs().MasterIndex
 		if masterIndex == 0 {
-			return vfPCIDev, 0, fmt.Errorf("Representor %q must be attached to a Linux bridge", representorPort)
+			return 0, fmt.Errorf("Representor %q must be attached to a Linux bridge", representorPort)
 		}
 
 		master, err := netlink.LinkByIndex(masterIndex)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		bridge, ok := master.(*netlink.Bridge)
 		if !ok {
-			return vfPCIDev, 0, fmt.Errorf("Representor %q must be attached to a Linux bridge", representorPort)
+			return 0, fmt.Errorf("Representor %q must be attached to a Linux bridge", representorPort)
 		}
 
 		representorMTU := representor.Attrs().MTU
@@ -1413,12 +1525,12 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		if d.config["mtu"] != "" && d.config["mtu"] != volatile["last_state.representor.mtu"] {
 			mtu, err := strconv.Atoi(d.config["mtu"])
 			if err != nil {
-				return vfPCIDev, 0, err
+				return 0, err
 			}
 
 			err = netlink.LinkSetMTU(representor, mtu)
 			if err != nil {
-				return vfPCIDev, 0, fmt.Errorf("Failed setting MTU on representor %q: %w", representorPort, err)
+				return 0, fmt.Errorf("Failed setting MTU on representor %q: %w", representorPort, err)
 			}
 
 			reverter.Add(func() { _ = netlink.LinkSetMTU(representor, representorMTU) })
@@ -1431,17 +1543,17 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 			// VLAN to 1 will put it in a reproducible state.
 			vlan = "1"
 		} else if bridge.VlanFiltering == nil || !*bridge.VlanFiltering {
-			return vfPCIDev, 0, fmt.Errorf("Bridge %q must have VLAN filtering enabled to set a VLAN", bridge.Attrs().Name)
+			return 0, fmt.Errorf("Bridge %q must have VLAN filtering enabled to set a VLAN", bridge.Attrs().Name)
 		}
 
 		vid, err := networkParseVLAN(vlan)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		pvid, untagged, tagged, err := networkSRIOVSaveRepresentorVLANs(representor)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 
 		volatile["last_state.representor.pvid"] = pvid
@@ -1452,7 +1564,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		// Incus currently only supports a single tagged VLAN.
 		err = networkSRIOVSetRepresentorVLAN(representor, vid)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 	} else {
 		// Setting VLAN 0 clears whatever VLAN is configured on the VF.
@@ -1464,7 +1576,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		link := &ip.Link{Name: vfParent}
 		err := link.SetVfVlan(volatile["last_state.vf.id"], vlan)
 		if err != nil {
-			return vfPCIDev, 0, fmt.Errorf("Failed setting VLAN for VF %q: %w", volatile["last_state.vf.id"], err)
+			return 0, fmt.Errorf("Failed setting VLAN for VF %q: %w", volatile["last_state.vf.id"], err)
 		}
 
 		reverter.Add(func() { _ = link.SetVfVlan(volatile["last_state.vf.id"], volatile["last_state.vf.vlan"]) })
@@ -1473,14 +1585,14 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 	// Setup VF trust setting if specified
 	if d.config["security.trusted"] != "" {
 		if vfInfo.Trusted == ^uint32(0) {
-			return vfPCIDev, 0, fmt.Errorf("Failed setting trusted for vf %q: The driver reported missing support for this feature", volatile["last_state.vf.id"])
+			return 0, fmt.Errorf("Failed setting trusted for vf %q: The driver reported missing support for this feature", volatile["last_state.vf.id"])
 		}
 
 		link := &ip.Link{Name: vfParent}
 		toSet := util.IsTrue(d.config["security.trusted"])
 		err = link.SetVfTrusted(volatile["last_state.vf.id"], toSet)
 		if err != nil {
-			return vfPCIDev, 0, fmt.Errorf("Failed setting trusted to %t for VF %q: %w", toSet, volatile["last_state.vf.id"], err)
+			return 0, fmt.Errorf("Failed setting trusted to %t for VF %q: %w", toSet, volatile["last_state.vf.id"], err)
 		}
 
 		reverter.Add(func() {
@@ -1502,7 +1614,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		link := &ip.Link{Name: vfParent}
 		err = link.SetVfAddress(volatile["last_state.vf.id"], mac)
 		if err != nil {
-			return vfPCIDev, 0, fmt.Errorf("Failed setting MAC for VF %q: %w", volatile["last_state.vf.id"], err)
+			return 0, fmt.Errorf("Failed setting MAC for VF %q: %w", volatile["last_state.vf.id"], err)
 		}
 
 		reverter.Add(func() { _ = link.SetVfAddress(volatile["last_state.vf.id"], volatile["last_state.vf.hwaddr"]) })
@@ -1510,7 +1622,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		// Now that MAC is set on VF, we can enable spoof checking.
 		err = link.SetVfSpoofchk(volatile["last_state.vf.id"], true)
 		if err != nil {
-			return vfPCIDev, 0, fmt.Errorf("Failed enabling spoof check for VF %q: %w", volatile["last_state.vf.id"], err)
+			return 0, fmt.Errorf("Failed enabling spoof check for VF %q: %w", volatile["last_state.vf.id"], err)
 		}
 
 		reverter.Add(func() {
@@ -1526,7 +1638,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 		// Ensure spoof checking is disabled if not enabled in instance (only for real VF).
 		err = link.SetVfSpoofchk(volatile["last_state.vf.id"], false)
 		if err != nil && d.config["security.mac_filtering"] != "" {
-			return vfPCIDev, 0, fmt.Errorf("Failed disabling spoof check for VF %q: %w", volatile["last_state.vf.id"], err)
+			return 0, fmt.Errorf("Failed disabling spoof check for VF %q: %w", volatile["last_state.vf.id"], err)
 		}
 
 		reverter.Add(func() {
@@ -1543,7 +1655,7 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 
 			err = link.SetVfAddress(volatile["last_state.vf.id"], mac)
 			if err != nil {
-				return vfPCIDev, 0, fmt.Errorf("Failed setting MAC for VF %q: %w", volatile["last_state.vf.id"], err)
+				return 0, fmt.Errorf("Failed setting MAC for VF %q: %w", volatile["last_state.vf.id"], err)
 			}
 
 			reverter.Add(func() { _ = link.SetVfAddress(volatile["last_state.vf.id"], volatile["last_state.vf.hwaddr"]) })
@@ -1553,92 +1665,110 @@ func networkSRIOVSetupVF(d deviceCommon, vfParent string, vfDevice string, vfID 
 	// pciIOMMUGroup, used for VM physical passthrough.
 	var pciIOMMUGroup uint64
 
-	if d.inst.Type() == instancetype.Container {
-		// Bind VF device onto the host so that the settings will take effect.
-		err = networkPCIBindWaitInterface(vfPCIDev, volatile["host_name"])
+	if (d.inst.Type() == instancetype.Container || d.config["acceleration"] == pcidev.AccelerationVDPA) && !bound {
+		// Despite any potential driver quirk, the driver must be bound.
+		err = pcidev.DeviceProbe(vfPCIDev)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
-	} else if d.inst.Type() == instancetype.VM {
+
+		err = networkPCIWaitInterface(vfDevice)
+		if err != nil {
+			return 0, err
+		}
+
+		bound = true
+	}
+
+	if d.inst.Type() == instancetype.VM {
 		pciIOMMUGroup, err = pcidev.DeviceIOMMUGroup(vfPCIDev.SlotName)
 		if err != nil {
-			return vfPCIDev, 0, fmt.Errorf("Failed getting IOMMU group for VF device %q: %w", vfPCIDev.SlotName, err)
+			return 0, fmt.Errorf("Failed getting IOMMU group for VF device %q: %w", vfPCIDev.SlotName, err)
 		}
 
-		if d.config["acceleration"] != "vdpa" {
+		if d.config["acceleration"] != pcidev.AccelerationVDPA && driver != pcidev.DriverVFIOGeneric {
 			// Non-default drivers require setting the migratable bit.
-			if driver != "vfio-pci" {
-				pfPath, err := os.Readlink(fmt.Sprintf("/sys/class/net/%s/device", vfParent))
-				if err != nil {
-					return vfPCIDev, 0, fmt.Errorf("Failed looking up PF device %q: %w", vfParent, err)
-				}
+			pfPath, err := os.Readlink(fmt.Sprintf("/sys/class/net/%s/device", vfParent))
+			if err != nil {
+				return 0, fmt.Errorf("Failed looking up PF device %q: %w", vfParent, err)
+			}
 
-				ports, err := netlink.DevLinkGetPortList("pci", filepath.Base(pfPath))
-				if err != nil {
-					return vfPCIDev, 0, fmt.Errorf("Failed listing devlink ports of PF %q: %w", vfParent, err)
-				}
+			ports, err := netlink.DevLinkGetPortList("pci", filepath.Base(pfPath))
+			if err != nil {
+				return 0, fmt.Errorf("Failed listing devlink ports of PF %q: %w", vfParent, err)
+			}
 
-				// VF ports only show up in switchdev mode, which live migration requires.
-				var port *netlink.DevlinkPort
-				for _, candidate := range ports {
-					if candidate.VfNumber != nil && int(*candidate.VfNumber) == vfID {
-						port = candidate
-						break
-					}
+			// VF ports only show up in switchdev mode, which live migration requires.
+			var port *netlink.DevlinkPort
+			for _, candidate := range ports {
+				if candidate.VfNumber != nil && int(*candidate.VfNumber) == vfID {
+					port = candidate
+					break
 				}
+			}
 
-				if port == nil {
-					return vfPCIDev, 0, fmt.Errorf("VF device %q has no devlink port, the PF must be in switchdev mode", vfPCIDev.SlotName)
-				}
+			if port == nil {
+				return 0, fmt.Errorf("VF device %q has no devlink port, the PF must be in switchdev mode", vfPCIDev.SlotName)
+			}
 
-				if !port.Fn.MigratableSupported {
-					return vfPCIDev, 0, fmt.Errorf("VF device %q is not live-migratable", vfPCIDev.SlotName)
-				}
+			if !port.Fn.MigratableSupported {
+				return 0, fmt.Errorf("VF device %q is not live-migratable", vfPCIDev.SlotName)
+			}
 
-				volatile["last_state.migratable"] = strconv.FormatBool(port.Fn.Migratable)
-				if !port.Fn.Migratable {
-					err = netlink.DevlinkPortFnSet(port.BusName, port.DeviceName, port.PortIndex, netlink.DevlinkPortFnSetAttrs{
-						FnAttrs:         netlink.DevlinkPortFn{Migratable: true},
-						MigratableValid: true,
-					})
+			volatile["last_state.migratable"] = strconv.FormatBool(port.Fn.Migratable)
+			if !port.Fn.Migratable {
+				// If the device is still bound, unbind it, as we cannot reconfigure the migratable bit
+				// otherwise.
+				if bound {
+					err = pcidev.DeviceUnbind(vfPCIDev)
 					if err != nil {
-						return vfPCIDev, 0, fmt.Errorf("Failed making VF device %q live-migratable: %w", vfPCIDev.SlotName, err)
+						return 0, err
 					}
 
-					reverter.Add(func() {
-						_ = netlink.DevlinkPortFnSet(port.BusName, port.DeviceName, port.PortIndex, netlink.DevlinkPortFnSetAttrs{MigratableValid: true})
-					})
+					// A simple probe is enough here to revert the VF.
+					reverter.Add(func() { _ = pcidev.DeviceProbe(vfPCIDev) })
+					bound = false
 				}
-			}
 
-			// Register VF device with a VFIO driver so it can be passed to VM.
-			err = pcidev.DeviceDriverOverride(vfPCIDev, driver)
-			if err != nil {
-				return vfPCIDev, 0, fmt.Errorf("Failed overriding driver for VF device %q: %w", vfPCIDev.SlotName, err)
-			}
-		} else {
-			// Bind VF device onto the host so that the settings will take effect.
-			err = networkPCIBindWaitInterface(vfPCIDev, volatile["host_name"])
-			if err != nil {
-				return vfPCIDev, 0, err
+				err = netlink.DevlinkPortFnSet(port.BusName, port.DeviceName, port.PortIndex, netlink.DevlinkPortFnSetAttrs{
+					FnAttrs:         netlink.DevlinkPortFn{Migratable: true},
+					MigratableValid: true,
+				})
+				if err != nil {
+					return 0, fmt.Errorf("Failed making VF device %q live-migratable: %w", vfPCIDev.SlotName, err)
+				}
+
+				reverter.Add(func() {
+					_ = netlink.DevlinkPortFnSet(port.BusName, port.DeviceName, port.PortIndex, netlink.DevlinkPortFnSetAttrs{MigratableValid: true})
+				})
 			}
 		}
+	}
 
-		// Record original driver used by VF device for restore.
-		volatile["last_state.pci.driver"] = vfPCIDev.Driver
+	// Record original driver used by VF device for restore.
+	volatile["last_state.pci.driver"] = vfPCIDev.Driver
+
+	// Register the VF device with the requested driver.
+	rev, err = pcidev.PostInit(vfPCIDev, driver, bound)
+	if err != nil {
+		return 0, fmt.Errorf("Failed overriding driver for VF device %q: %w", vfPCIDev.SlotName, err)
+	}
+
+	if rev != nil {
+		reverter.Add(rev)
 	}
 
 	// Bring the representor up.
 	if representor != nil && util.IsFalse(volatile["last_state.representor.up"]) {
 		err = netlink.LinkSetUp(representor)
 		if err != nil {
-			return vfPCIDev, 0, err
+			return 0, err
 		}
 	}
 
 	reverter.Success()
 
-	return vfPCIDev, pciIOMMUGroup, nil
+	return pciIOMMUGroup, nil
 }
 
 // networkSRIOVRestoreVF restores SR-IOV VF device settings on parent PF and on VF NIC. Used when removing a VF NIC
@@ -1652,8 +1782,8 @@ func networkSRIOVRestoreVF(d deviceCommon, useSpoofCheck bool, volatile map[stri
 		parent = volatile["last_state.vf.parent"]
 	}
 
-	// Nothing to do if we don't know the original device name or the VF ID.
-	if volatile["host_name"] == "" || volatile["last_state.vf.id"] == "" || parent == "" {
+	// Nothing to do if we don't know the VF ID or parent.
+	if volatile["last_state.vf.id"] == "" || parent == "" {
 		return nil
 	}
 
@@ -1666,24 +1796,21 @@ func networkSRIOVRestoreVF(d deviceCommon, useSpoofCheck bool, volatile map[stri
 		return err
 	}
 
-	// Unbind VF device from the host so that the restored settings will take effect when we rebind it.
-	err = pcidev.DeviceUnbind(vfPCIDev)
+	driver := volatile["last_state.pci.driver"]
+	if driver == pcidev.DriverUnbound && d.inst.Type() == instancetype.Container {
+		// Backward compatibility for containers.
+		driver = vfPCIDev.Driver
+	}
+
+	// We don’t really care about the reverters here, as we don’t want to go back to the state we’re
+	// trying to unset.
+	_, bound, err := pcidev.PreInit(vfPCIDev, driver)
 	if err != nil {
 		return err
 	}
 
-	if d.inst.Type() == instancetype.VM {
-		// Before we bind the device back to the host, ensure we restore the original driver info as it
-		// should be currently set to a VFIO one.
-		err = pcidev.DeviceSetDriverOverride(vfPCIDev, volatile["last_state.pci.driver"])
-		if err != nil {
-			return err
-		}
-	}
-
-	// However we return from this function, we must try to rebind the VF so its not orphaned.
-	// The OS won't let an already bound device be bound again so is safe to call twice.
-	reverter.Add(func() { _ = pcidev.DeviceProbe(vfPCIDev) })
+	// However we return from this function, try to rebind the VF.
+	reverter.Add(func() { _, _ = pcidev.PostInit(vfPCIDev, driver, bound) })
 
 	representorPort := volatile["last_state.representor"]
 	var representor netlink.Link
@@ -1778,6 +1905,18 @@ func networkSRIOVRestoreVF(d deviceCommon, useSpoofCheck bool, volatile map[stri
 				continue
 			}
 
+			// As with the setup function, if the device is still bound, unbind it, as we cannot
+			// reconfigure the migratable bit otherwise.
+			if bound {
+				err = pcidev.DeviceUnbind(vfPCIDev)
+				if err != nil {
+					return err
+				}
+
+				// Tell the reverter to take care of rebinding the VF.
+				bound = false
+			}
+
 			err = netlink.DevlinkPortFnSet(port.BusName, port.DeviceName, port.PortIndex, netlink.DevlinkPortFnSetAttrs{MigratableValid: true})
 			if err != nil {
 				return fmt.Errorf("Failed resetting VF live migration bit: %w", err)
@@ -1785,18 +1924,6 @@ func networkSRIOVRestoreVF(d deviceCommon, useSpoofCheck bool, volatile map[stri
 
 			break
 		}
-	}
-
-	// Bind VF device onto the host so that the settings will take effect.
-	err = networkPCIBindWaitInterface(vfPCIDev, volatile["host_name"])
-	if err != nil {
-		return err
-	}
-
-	// Restore VF interface settings.
-	err = networkRestorePhysicalNIC(volatile["host_name"], volatile)
-	if err != nil {
-		return err
 	}
 
 	// Restore the representor’s link state.
@@ -1807,46 +1934,47 @@ func networkSRIOVRestoreVF(d deviceCommon, useSpoofCheck bool, volatile map[stri
 		}
 	}
 
+	// At this point, nothing can be done without rebinding.
 	reverter.Success()
+	_, err = pcidev.PostInit(vfPCIDev, driver, bound)
+	if err != nil {
+		return err
+	}
+
+	// Wait for the interface to reappear.
+	hostName := volatile["host_name"]
+	if hostName != "" {
+		err = networkPCIWaitInterface(hostName)
+		if err != nil {
+			return err
+		}
+
+		// Restore VF interface settings.
+		err = networkRestorePhysicalNIC(volatile["host_name"], volatile)
+		if err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
 
-// networkPCIBindWaitInterface repeatedly requests the pciDev is probed to be bound to the override driver and
-// checks whether the expected network interface has appeared as the result of the device driver being bound.
-func networkPCIBindWaitInterface(pciDev pcidev.Device, ifName string) error {
-	var err error
-
+// networkPCIWaitInterface repeatedly checks whether the expected network interface has appeared as
+// the result of the device driver being bound.
+func networkPCIWaitInterface(ifName string) error {
 	waitDuration := time.Second * 10
 	waitUntil := time.Now().Add(waitDuration)
-
-	// Keep requesting the device driver be probed in case it was not ready previously or the expected
-	// interface has not appeared yet. The device can be probed multiple times safely.
-
 	i := 0
-	for {
-		err = pcidev.DeviceProbe(pciDev)
-		if err == nil && network.InterfaceExists(ifName) {
-			return nil
-		}
-
-		if time.Now().After(waitUntil) {
-			if err != nil {
-				return fmt.Errorf("Failed binding interface %q after %v: %w", ifName, waitDuration, err)
-			}
-
-			return fmt.Errorf("Failed binding interface %q after %v", ifName, waitDuration)
-		}
-
-		if i <= 5 {
-			// Retry more quickly early on.
-			time.Sleep(time.Millisecond * time.Duration(i) * 10)
-		} else {
-			time.Sleep(time.Second)
-		}
-
+	for time.Now().Before(waitUntil) && !network.InterfaceExists(ifName) {
+		time.Sleep(min(10*time.Duration(1<<i)*time.Millisecond, time.Second))
 		i++
 	}
+
+	if !network.InterfaceExists(ifName) {
+		return fmt.Errorf("Interface %q not found after %v", ifName, waitDuration)
+	}
+
+	return nil
 }
 
 // networkSRIOVSetupContainerVFNIC configures the VF NIC interface ready for moving into container.

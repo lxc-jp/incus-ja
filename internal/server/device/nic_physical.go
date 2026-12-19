@@ -286,9 +286,9 @@ func (d *nicPhysical) Start() (*deviceConfig.RunConfig, error) {
 
 	// If VM, then try and load the vfio-pci module first.
 	if d.inst.Type() == instancetype.VM {
-		err = linux.LoadModule("vfio-pci")
+		err = linux.LoadModule(pcidev.DriverVFIOGeneric)
 		if err != nil {
-			return nil, fmt.Errorf("Error loading %q module: %w", "vfio-pci", err)
+			return nil, fmt.Errorf("Error loading %q module: %w", pcidev.DriverVFIOGeneric, err)
 		}
 	}
 
@@ -379,7 +379,7 @@ func (d *nicPhysical) Start() (*deviceConfig.RunConfig, error) {
 			return nil, err
 		}
 
-		err = pcidev.DeviceDriverOverride(pciDev, "vfio-pci")
+		err = pcidev.DeviceDriverOverride(pciDev, pcidev.DriverVFIOGeneric)
 		if err != nil {
 			return nil, err
 		}
@@ -476,6 +476,11 @@ func (d *nicPhysical) startVMUSB(name string) (*deviceConfig.RunConfig, error) {
 
 // Stop is run when the device is removed from the instance.
 func (d *nicPhysical) Stop() (*deviceConfig.RunConfig, error) {
+	// Ignore detached NICs.
+	if !util.IsTrueOrEmpty(d.config["attached"]) {
+		return &deviceConfig.RunConfig{}, nil
+	}
+
 	// Handle the case where the parent is a bridge.
 	isParentBridge := network.IsNativeBridge(d.config["parent"])
 	if isParentBridge {
@@ -538,7 +543,7 @@ func (d *nicPhysical) postStop() error {
 	// If VM physical pass through, unbind from vfio-pci and bind back to host driver.
 	if d.inst.Type() == instancetype.VM && v["last_state.pci.slot.name"] != "" {
 		vfioDev := pcidev.Device{
-			Driver:   "vfio-pci",
+			Driver:   pcidev.DriverVFIOGeneric,
 			SlotName: v["last_state.pci.slot.name"],
 		}
 
@@ -546,7 +551,8 @@ func (d *nicPhysical) postStop() error {
 		if err != nil {
 			return err
 		}
-	} else if d.inst.Type() == instancetype.Container {
+	} else if d.inst.Type() == instancetype.Container && v["host_name"] != "" {
+		// Only restore the parent interface if it was handed to the instance.
 		hostName := network.GetHostDevice(d.config["parent"], d.config["vlan"])
 
 		// This will delete the parent interface if we created it for VLAN parent.

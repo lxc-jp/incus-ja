@@ -4,6 +4,7 @@ package instancewriter
 
 import (
 	"archive/tar"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -25,12 +26,21 @@ const linkMapMaxSize = 64 * 1024 * 1024
 // linkMapEntrySize is the estimated overhead of a link map entry beyond its name.
 const linkMapEntrySize = 64
 
+// maxXattrSize matches the archive/tar limit for the PAX header holding the extended attributes.
+const maxXattrSize = 1024 * 1024
+
 // InstanceTarWriter provides an InstanceWriter implementation that handles ID shifting and hardlink tracking.
 type InstanceTarWriter struct {
 	tarWriter   *tar.Writer
 	idmapSet    *idmap.Set
-	linkMap     map[uint64]string
+	linkMap     map[inode]string
 	linkMapSize int
+}
+
+// inode identifies a file across filesystems (inode numbers are only unique per device).
+type inode struct {
+	dev uint64
+	ino uint64
 }
 
 // NewInstanceTarWriter returns an InstanceTarWriter for the provided target Writer and id map.
@@ -38,14 +48,14 @@ func NewInstanceTarWriter(writer io.Writer, idmapSet *idmap.Set) *InstanceTarWri
 	ctw := &InstanceTarWriter{}
 	ctw.tarWriter = tar.NewWriter(writer)
 	ctw.idmapSet = idmapSet
-	ctw.linkMap = map[uint64]string{}
+	ctw.linkMap = map[inode]string{}
 	return ctw
 }
 
 // ResetHardLinkMap resets the hard link map. Use when copying multiple instances (or snapshots) into a tarball.
 // So that the hard link map doesn't work across different instances/snapshots.
 func (ctw *InstanceTarWriter) ResetHardLinkMap() {
-	ctw.linkMap = map[uint64]string{}
+	ctw.linkMap = map[inode]string{}
 	ctw.linkMapSize = 0
 }
 
@@ -57,7 +67,7 @@ func (ctw *InstanceTarWriter) WriteFile(name string, srcPath string, fi os.FileI
 	var err error
 	var major, minor uint32
 	var nlink int
-	var ino uint64
+	var ino inode
 
 	// Pin the entry so a path component swapped for a symlink mid-walk can't redirect the reads
 	// below into the rest of the host filesystem.
@@ -111,7 +121,7 @@ func (ctw *InstanceTarWriter) WriteFile(name string, srcPath string, fi os.FileI
 
 	hdr.Uid = int(stat.Uid)
 	hdr.Gid = int(stat.Gid)
-	ino = stat.Ino
+	ino = inode{dev: uint64(stat.Dev), ino: stat.Ino}
 	nlink = int(stat.Nlink)
 
 	if stat.Mode&unix.S_IFBLK != 0 || stat.Mode&unix.S_IFCHR != 0 {
@@ -147,7 +157,7 @@ func (ctw *InstanceTarWriter) WriteFile(name string, srcPath string, fi os.FileI
 
 	// Handle xattrs (for real files only).
 	if link == "" {
-		xattrs, err := linux.GetAllXattrFromFd(pathFd)
+		xattrs, err := linux.GetAllXattrFromFd(pathFd, maxXattrSize)
 		if err != nil {
 			return fmt.Errorf("Failed to read xattr for %q: %w", srcPath, err)
 		}
@@ -231,6 +241,46 @@ func (ctw *InstanceTarWriter) WriteFileFromReader(src io.Reader, fi os.FileInfo)
 
 	_, err = util.SafeCopy(ctw.tarWriter, src)
 	return err
+}
+
+// WriteFileFromStream streams a file of unknown size into the tarball.
+// As a tarball entry needs its size ahead of its content, the file is stored as consecutive entries sharing its name.
+func (ctw *InstanceTarWriter) WriteFileFromStream(src io.Reader, fi os.FileInfo) error {
+	hdr, err := tar.FileInfoHeader(fi, "")
+	if err != nil {
+		return fmt.Errorf("Failed to create tar info header: %w", err)
+	}
+
+	buf := make([]byte, 16*1024*1024)
+	first := true
+
+	for {
+		n, readErr := io.ReadFull(src, buf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return readErr
+		}
+
+		// An empty file still gets an entry.
+		if n > 0 || first {
+			hdr.Size = int64(n)
+
+			err = ctw.tarWriter.WriteHeader(hdr)
+			if err != nil {
+				return fmt.Errorf("Failed to write tar header: %w", err)
+			}
+
+			_, err = ctw.tarWriter.Write(buf[:n])
+			if err != nil {
+				return err
+			}
+		}
+
+		if readErr != nil {
+			return nil
+		}
+
+		first = false
+	}
 }
 
 // Close finishes writing the tarball.

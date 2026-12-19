@@ -27,6 +27,7 @@ import (
 	"github.com/lxc/incus/v7/shared/idmap"
 	"github.com/lxc/incus/v7/shared/logger"
 	"github.com/lxc/incus/v7/shared/revert"
+	"github.com/lxc/incus/v7/shared/subprocess"
 	"github.com/lxc/incus/v7/shared/units"
 	"github.com/lxc/incus/v7/shared/util"
 )
@@ -131,6 +132,7 @@ type Volume struct {
 	driver               Driver
 	mountCustomPath      string // Mount the filesystem volume at a custom location.
 	mountFilesystemProbe bool   // Probe filesystem type when mounting volume (when needed).
+	mountReadOnly        bool   // Mount the filesystem volume read-only.
 	mountFullFilesystem  bool   // Whether the whole volume, including snapshots data, should be mounted. It is used by the VM config filesystem.
 	hasSource            bool   // Whether the volume is created from a source volume.
 	isDeleted            bool   // Whether we're dealing with a hidden volume (kept until all references are gone).
@@ -178,6 +180,11 @@ func (v Volume) ExpandedConfig(key string) string {
 func (v Volume) NewSnapshot(snapshotName string) (Volume, error) {
 	if v.IsSnapshot() {
 		return Volume{}, errors.New("Cannot create a snapshot volume from a snapshot")
+	}
+
+	// The name is used as a path component.
+	if snapshotName == "" || snapshotName == "." || snapshotName == ".." || strings.Contains(snapshotName, "/") {
+		return Volume{}, fmt.Errorf("Invalid snapshot name %q", snapshotName)
 	}
 
 	fullSnapName := GetSnapshotVolumeName(v.name, snapshotName)
@@ -585,6 +592,9 @@ func (v Volume) NewVMBlockFilesystemVolume() Volume {
 	// Propagate filesystem probe mode of parent volume.
 	vol.SetMountFilesystemProbe(v.mountFilesystemProbe)
 
+	// Propagate read-only mode of parent volume.
+	vol.SetMountReadOnly(v.mountReadOnly)
+
 	return vol
 }
 
@@ -795,6 +805,11 @@ func (v *Volume) SetMountFilesystemProbe(probe bool) {
 	v.mountFilesystemProbe = probe
 }
 
+// SetMountReadOnly enables or disables read-only mode when mounting the filesystem volume.
+func (v *Volume) SetMountReadOnly(readOnly bool) {
+	v.mountReadOnly = readOnly
+}
+
 // SetHasSource indicates whether the Volume is created from a source.
 func (v *Volume) SetHasSource(hasSource bool) {
 	v.hasSource = hasSource
@@ -811,11 +826,18 @@ func (v Volume) Clone() Volume {
 	return NewVolume(v.driver, v.pool, v.volType, v.contentType, v.name, newConfig, newPoolConfig)
 }
 
-// OperationLockName returns the name of the lock held while a volume's content is being put in
-// place, so that access to the volume waits until it is ready. It omits the content type so the
-// filesystem and ISO/block forms of one custom volume share it.
+// VolumeOperationLockName returns the name of the lock taken exclusively while a volume or its content is
+// replaced and shared while it is read. It omits the content type so the filesystem and ISO/block forms of
+// one custom volume share it, and snapshots share the lock of their parent volume.
+func VolumeOperationLockName(poolName string, volType VolumeType, volName string) string {
+	parentName, _, _ := api.GetParentAndSnapshotName(volName)
+
+	return fmt.Sprintf("volume-operation_%s_%s_%s", poolName, volType, parentName)
+}
+
+// OperationLockName returns the name of the operation lock of the volume.
 func (v Volume) OperationLockName() string {
-	return fmt.Sprintf("volume-operation_%s_%s_%s", v.Pool(), v.Type(), v.Name())
+	return VolumeOperationLockName(v.pool, v.volType, v.name)
 }
 
 // forkfileLockName returns the forkfile lock name.
@@ -847,24 +869,34 @@ func (v Volume) StopForkfile() {
 		unlock()
 	}()
 
-	content, err := os.ReadFile(filepath.Join(v.forkfileRunPath(), "forkfile.pid"))
-	if err != nil {
-		return
-	}
-
-	pid, err := strconv.ParseInt(strings.TrimSpace(string(content)), 10, 64)
+	// Import the process tracking, a bare PID may have been reused.
+	p, err := subprocess.ImportProcess(filepath.Join(v.forkfileRunPath(), "forkfile.yaml"))
 	if err != nil {
 		return
 	}
 
 	// Forcefully kill the running process.
-	_ = unix.Kill(int(pid), unix.SIGKILL)
+	_ = p.Signal(int64(unix.SIGKILL))
+}
+
+// LockForkfile stops any running forkfile and prevents a new one until the returned function is called.
+func (v Volume) LockForkfile() (locking.UnlockFunc, error) {
+	// Lock to avoid concurrent spawning.
+	spawnUnlock, err := locking.Lock(context.TODO(), v.forkfileLockName())
+	if err != nil {
+		return nil, err
+	}
+
+	// Forcefully stop any forkfile process if running.
+	v.StopForkfile()
+
+	return spawnUnlock, nil
 }
 
 // FileSFTPConn returns a connection to the forkfile handler.
 func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 	// Wait for any in-progress operation that is still putting this volume's content in place.
-	opUnlock, err := locking.Lock(context.TODO(), v.OperationLockName())
+	opUnlock, err := locking.RLock(context.TODO(), v.OperationLockName())
 	if err != nil {
 		return nil, err
 	}
@@ -948,6 +980,9 @@ func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 
 		defer runUnlock()
 
+		// Set once chReady has been closed.
+		spawned := false
+
 		err = v.MountTask(func(mountPath string, _ *operations.Operation) error {
 			// Start building the command.
 			args := []string{
@@ -1024,9 +1059,9 @@ func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 				return fmt.Errorf("Failed to run forkfile: %w: %s", err, strings.TrimSpace(stderr.String()))
 			}
 
-			// Write PID file.
-			pidFile := filepath.Join(v.forkfileRunPath(), "forkfile.pid")
-			err = os.WriteFile(pidFile, fmt.Appendf(nil, "%d\n", forkfile.Process.Pid), 0o600)
+			// Write down our process tracking.
+			pidFile := filepath.Join(v.forkfileRunPath(), "forkfile.yaml")
+			err = subprocess.NewProcessFromPID(forkfile.Path, forkfile.Args[1:], forkfile.Process.Pid).Save(pidFile)
 			if err != nil {
 				_ = forkfile.Process.Kill()
 				_ = forkfile.Wait()
@@ -1042,6 +1077,7 @@ func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 			}()
 
 			// Indicate the process was spawned without error.
+			spawned = true
 			close(chReady)
 
 			// Wait for completion.
@@ -1055,6 +1091,12 @@ func (v Volume) FileSFTPConn(s *state.State) (net.Conn, error) {
 			return nil
 		}, nil)
 		if err != nil {
+			// An unmount failure can only be logged as the channel is closed.
+			if spawned {
+				logger.Warn("Failed to unmount volume", logger.Ctx{"pool": v.pool, "volume": v.name, "err": err})
+				return
+			}
+
 			chReady <- err
 		}
 	}()

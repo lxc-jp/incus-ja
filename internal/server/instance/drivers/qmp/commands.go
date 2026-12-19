@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,6 +250,60 @@ func (m *Monitor) MachineDefinition() (string, error) {
 	}
 
 	return strings.TrimSuffix(resp.Return, "-machine"), nil
+}
+
+// GetSCSIIDs returns the SCSI id of each disk and CD-ROM on the given SCSI bus, keyed by device ID.
+func (m *Monitor) GetSCSIIDs(bus string) (map[string]int, error) {
+	type qomRequest struct {
+		Path     string `json:"path"`
+		Property string `json:"property,omitempty"`
+	}
+
+	var list struct {
+		Return []struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+		} `json:"return"`
+	}
+
+	err := m.Run("qom-list", qomRequest{Path: "/machine/peripheral"}, &list)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := map[string]int{}
+	for _, dev := range list.Return {
+		if dev.Type != "child<scsi-hd>" && dev.Type != "child<scsi-cd>" {
+			continue
+		}
+
+		// USB disks are SCSI devices too, on a bus of their own.
+		var parent struct {
+			Return string `json:"return"`
+		}
+
+		err = m.Run("qom-get", qomRequest{Path: "/machine/peripheral/" + dev.Name, Property: "parent_bus"}, &parent)
+		if err != nil {
+			return nil, err
+		}
+
+		if !strings.HasSuffix(parent.Return, "/"+bus) {
+			continue
+		}
+
+		var resp struct {
+			Return int `json:"return"`
+		}
+
+		err = m.Run("qom-get", qomRequest{Path: "/machine/peripheral/" + dev.Name, Property: "scsi-id"}, &resp)
+		if err != nil {
+			return nil, err
+		}
+
+		ids[dev.Name] = resp.Return
+	}
+
+	return ids, nil
 }
 
 // MemoryConfiguration returns the current QEMU machine memory configuration (current, max, slots).
@@ -725,12 +780,13 @@ func (m *Monitor) GetIOThreads() ([]string, error) {
 	return ids, nil
 }
 
-// GetMemorySizeBytes returns the current size of the base memory in bytes.
+// GetMemorySizeBytes returns the current size of the memory in bytes (base and hotplugged, ignoring the balloon).
 func (m *Monitor) GetMemorySizeBytes() (int64, error) {
 	// Prepare the response.
 	var resp struct {
 		Return struct {
-			BaseMemory int64 `json:"base-memory"`
+			BaseMemory    int64 `json:"base-memory"`
+			PluggedMemory int64 `json:"plugged-memory"`
 		} `json:"return"`
 	}
 
@@ -739,7 +795,7 @@ func (m *Monitor) GetMemorySizeBytes() (int64, error) {
 		return -1, err
 	}
 
-	return resp.Return.BaseMemory, nil
+	return resp.Return.BaseMemory + resp.Return.PluggedMemory, nil
 }
 
 // GetMemoryBalloonSizeBytes returns effective size of the memory in bytes (considering the current balloon size).
@@ -1380,6 +1436,31 @@ func (m *Monitor) QueryNamedBlockNodes() ([]string, error) {
 	return result, nil
 }
 
+// InsertedBlockNodes returns the top block node of each block device that has a medium inserted.
+func (m *Monitor) InsertedBlockNodes() ([]string, error) {
+	var resp struct {
+		Return []struct {
+			Inserted *struct {
+				NodeName string `json:"node-name"`
+			} `json:"inserted"`
+		} `json:"return"`
+	}
+
+	err := m.Run("query-block", nil, &resp)
+	if err != nil {
+		return nil, err
+	}
+
+	result := []string{}
+	for _, r := range resp.Return {
+		if r.Inserted != nil && r.Inserted.NodeName != "" {
+			result = append(result, r.Inserted.NodeName)
+		}
+	}
+
+	return result, nil
+}
+
 // ChangeBackingFile changes backing file name for node.
 func (m *Monitor) ChangeBackingFile(deviceNodeName string, imageNodeName string, backingFilename string) error {
 	var args struct {
@@ -1398,6 +1479,19 @@ func (m *Monitor) ChangeBackingFile(deviceNodeName string, imageNodeName string,
 	}
 
 	return nil
+}
+
+// BlockSetWriteThreshold has QEMU send a single event once a write goes past the given offset of a node.
+func (m *Monitor) BlockSetWriteThreshold(nodeName string, threshold int64) error {
+	var args struct {
+		NodeName  string `json:"node-name"`
+		Threshold int64  `json:"write-threshold"`
+	}
+
+	args.NodeName = nodeName
+	args.Threshold = threshold
+
+	return m.Run("block-set-write-threshold", args, nil)
 }
 
 // BlockDevSnapshot creates a snapshot of a device using the specified snapshot device.
@@ -1542,6 +1636,41 @@ func (m *Monitor) BlockNodeDirtyBitmaps(nodeName string) ([]BlockDirtyInfo, erro
 	return nil, fmt.Errorf("Block node %q not found", nodeName)
 }
 
+// BlockNodeChildren returns the driver of the given block node and its child node names by role.
+// QEMU versions before 10.1 don't report the children.
+func (m *Monitor) BlockNodeChildren(nodeName string) (string, map[string]string, error) {
+	var resp struct {
+		Return []struct {
+			NodeName string `json:"node-name"`
+			Driver   string `json:"drv"`
+			Children []struct {
+				NodeName string `json:"node-name"`
+				Child    string `json:"child"`
+			} `json:"children"`
+		} `json:"return"`
+	}
+
+	err := m.Run("query-named-block-nodes", nil, &resp)
+	if err != nil {
+		return "", nil, err
+	}
+
+	for _, node := range resp.Return {
+		if node.NodeName != nodeName {
+			continue
+		}
+
+		children := make(map[string]string, len(node.Children))
+		for _, child := range node.Children {
+			children[child.Child] = child.NodeName
+		}
+
+		return node.Driver, children, nil
+	}
+
+	return "", nil, fmt.Errorf("Block node %q not found", nodeName)
+}
+
 // BlockNodeProtocol represents the protocol node holding the data of a block node.
 type BlockNodeProtocol struct {
 	NodeName string
@@ -1644,6 +1773,10 @@ func (m *Monitor) blockJobDismiss(jobID string) error {
 func (m *Monitor) blockJobWait(jobID string, waitReady bool, exitOnNotFound bool) (bool, error) {
 	queryDeadline := time.Now().Add(2 * time.Minute)
 
+	// Job events cut the wait short, polling covers any missed one.
+	chEvent, cancel := m.listenForEvent(EventJobStatusChange)
+	defer cancel()
+
 	// Poll quickly at first, as most jobs settle within milliseconds, then back off to once a second.
 	interval := 10 * time.Millisecond
 
@@ -1706,13 +1839,30 @@ func (m *Monitor) blockJobWait(jobID string, waitReady bool, exitOnNotFound bool
 			return true, nil
 		}
 
-		time.Sleep(interval)
+		timer := time.NewTimer(interval)
+
+		for waiting := true; waiting; {
+			select {
+			case data := <-chEvent:
+				status, ok := data["status"].(string)
+				if ok && data["id"] == jobID && slices.Contains([]string{"ready", "concluded", "null"}, status) {
+					waiting = false
+				}
+
+			case <-timer.C:
+				waiting = false
+			}
+		}
+
+		timer.Stop()
+
 		interval = min(interval*2, time.Second)
 	}
 }
 
 // BlockCommit merges a snapshot device back into its parent device.
-func (m *Monitor) BlockCommit(deviceNodeName string, top string, base string) error {
+// With pause set, a running guest is paused for the final step so the job doesn't have to chase its writes.
+func (m *Monitor) BlockCommit(deviceNodeName string, top string, base string, pause bool) error {
 	var args struct {
 		Device      string `json:"device"`
 		JobID       string `json:"job-id"`
@@ -1743,14 +1893,30 @@ func (m *Monitor) BlockCommit(deviceNodeName string, top string, base string) er
 		return err
 	}
 
-	if !concluded {
-		err = m.BlockJobComplete(args.JobID)
-		if err != nil {
-			return err
+	if concluded {
+		return nil
+	}
+
+	paused := false
+	if pause {
+		status, err := m.Status()
+		if err == nil && status == "running" {
+			// Resume even on failure, as a timed out pause can still take effect.
+			_ = m.Pause()
+			paused = true
 		}
 	}
 
-	return nil
+	err = m.BlockJobComplete(args.JobID)
+
+	if paused {
+		errStart := m.Start()
+		if err == nil {
+			err = errStart
+		}
+	}
+
+	return err
 }
 
 // BlockDevMirror mirrors the top device to the target device.

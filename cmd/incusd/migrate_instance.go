@@ -80,8 +80,8 @@ func newMigrationSource(inst instance.Instance, stateful bool, instanceOnly bool
 			ret.conns[connName] = newMigrationConn(secret, nil, nil)
 		}
 
-		// The state transfer may use several connections.
-		if connName == api.SecretNameState {
+		// Only live VM state and disk transfers use several connections.
+		if ret.live && inst.Type() == instancetype.VM && (connName == api.SecretNameState || connName == api.SecretNameFilesystem) {
 			ret.conns[connName].AllowExtra()
 		}
 	}
@@ -110,12 +110,12 @@ func (s *migrationSourceWs) do(migrateOp *operations.Operation) error {
 	stateConnFunc := func(ctx context.Context) (io.ReadWriteCloser, error) {
 		conn := s.conns[api.SecretNameState]
 		if conn == nil {
-			return nil, errors.New("Migration source control connection not initialized")
+			return nil, errors.New("Migration source state connection not initialized")
 		}
 
 		wsConn, err := conn.WebsocketIO(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("Failed getting migration source control connection: %w", err)
+			return nil, fmt.Errorf("Failed getting migration source state connection: %w", err)
 		}
 
 		return wsConn, nil
@@ -124,7 +124,16 @@ func (s *migrationSourceWs) do(migrateOp *operations.Operation) error {
 	stateConnExtraFunc := func(ctx context.Context, count int) ([]io.ReadWriteCloser, error) {
 		conn := s.conns[api.SecretNameState]
 		if conn == nil {
-			return nil, errors.New("Migration source control connection not initialized")
+			return nil, errors.New("Migration source state connection not initialized")
+		}
+
+		return conn.ExtraWebsocketIO(ctx, count)
+	}
+
+	filesystemConnExtraFunc := func(ctx context.Context, count int) ([]io.ReadWriteCloser, error) {
+		conn := s.conns[api.SecretNameFilesystem]
+		if conn == nil {
+			return nil, errors.New("Migration source filesystem connection not initialized")
 		}
 
 		return conn.ExtraWebsocketIO(ctx, count)
@@ -147,13 +156,14 @@ func (s *migrationSourceWs) do(migrateOp *operations.Operation) error {
 	s.instance.SetOperation(migrateOp)
 	err = s.instance.MigrateSend(instance.MigrateSendArgs{
 		MigrateArgs: instance.MigrateArgs{
-			ControlSend:    s.send,
-			ControlReceive: s.recv,
-			StateConn:      stateConnFunc,
-			StateConnExtra: stateConnExtraFunc,
-			FilesystemConn: filesystemConnFunc,
-			Snapshots:      !s.instanceOnly,
-			Live:           s.live,
+			ControlSend:         s.send,
+			ControlReceive:      s.recv,
+			StateConn:           stateConnFunc,
+			StateConnExtra:      stateConnExtraFunc,
+			FilesystemConn:      filesystemConnFunc,
+			FilesystemConnExtra: filesystemConnExtraFunc,
+			Snapshots:           !s.instanceOnly,
+			Live:                s.live,
 			Disconnect: func() {
 				for connName, conn := range s.conns {
 					if connName != api.SecretNameControl {
@@ -168,6 +178,7 @@ func (s *migrationSourceWs) do(migrateOp *operations.Operation) error {
 		Devices:              s.devices,
 		SkipDependentVolumes: s.skipDependentVolumes,
 		KeepPaused:           s.keepPaused,
+		InstanceOperation:    s.instOp,
 	})
 	if err != nil {
 		l.Error("Failed migration on source", logger.Ctx{"err": err})
@@ -193,6 +204,10 @@ func newMigrationSink(args *migrationSinkArgs) (*migrationSink, error) {
 		push:                  args.Push,
 		refresh:               args.Refresh,
 		refreshExcludeOlder:   args.RefreshExcludeOlder,
+		allowDependentVolumes: args.AllowDependentVolumes,
+		allowBaseImage:        args.AllowBaseImage,
+
+		dependentVolumeCreated: args.DependentVolumeCreated,
 	}
 
 	secretNames := []string{api.SecretNameControl, api.SecretNameFilesystem}
@@ -229,8 +244,8 @@ func newMigrationSink(args *migrationSinkArgs) (*migrationSink, error) {
 			sink.conns[connName] = newMigrationConn(secret, nil, nil)
 		}
 
-		// The state transfer may use several connections.
-		if connName == api.SecretNameState {
+		// Only live VM state and disk transfers use several connections, opened by a target that dials the source.
+		if !sink.push && sink.live && sink.instance.Type() == instancetype.VM && (connName == api.SecretNameState || connName == api.SecretNameFilesystem) {
 			sink.conns[connName].AllowExtra()
 		}
 	}
@@ -262,12 +277,12 @@ func (c *migrationSink) do(instOp *operationlock.InstanceOperation) error {
 	stateConnFunc := func(ctx context.Context) (io.ReadWriteCloser, error) {
 		conn := c.conns[api.SecretNameState]
 		if conn == nil {
-			return nil, errors.New("Migration target control connection not initialized")
+			return nil, errors.New("Migration target state connection not initialized")
 		}
 
 		wsConn, err := conn.WebsocketIO(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("Failed getting migration target control connection: %w", err)
+			return nil, fmt.Errorf("Failed getting migration target state connection: %w", err)
 		}
 
 		return wsConn, nil
@@ -279,7 +294,20 @@ func (c *migrationSink) do(instOp *operationlock.InstanceOperation) error {
 		stateConnExtraFunc = func(ctx context.Context, count int) ([]io.ReadWriteCloser, error) {
 			conn := c.conns[api.SecretNameState]
 			if conn == nil {
-				return nil, errors.New("Migration target control connection not initialized")
+				return nil, errors.New("Migration target state connection not initialized")
+			}
+
+			return conn.ExtraWebsocketIO(ctx, count)
+		}
+	}
+
+	// Only a target that dials the source can open extra disk transfer connections.
+	var filesystemConnExtraFunc func(ctx context.Context, count int) ([]io.ReadWriteCloser, error)
+	if !c.push {
+		filesystemConnExtraFunc = func(ctx context.Context, count int) ([]io.ReadWriteCloser, error) {
+			conn := c.conns[api.SecretNameFilesystem]
+			if conn == nil {
+				return nil, errors.New("Migration target filesystem connection not initialized")
 			}
 
 			return conn.ExtraWebsocketIO(ctx, count)
@@ -302,13 +330,14 @@ func (c *migrationSink) do(instOp *operationlock.InstanceOperation) error {
 
 	err = c.instance.MigrateReceive(instance.MigrateReceiveArgs{
 		MigrateArgs: instance.MigrateArgs{
-			ControlSend:    c.send,
-			ControlReceive: c.recv,
-			StateConn:      stateConnFunc,
-			StateConnExtra: stateConnExtraFunc,
-			FilesystemConn: filesystemConnFunc,
-			Snapshots:      !c.instanceOnly,
-			Live:           c.live,
+			ControlSend:         c.send,
+			ControlReceive:      c.recv,
+			StateConn:           stateConnFunc,
+			StateConnExtra:      stateConnExtraFunc,
+			FilesystemConn:      filesystemConnFunc,
+			FilesystemConnExtra: filesystemConnExtraFunc,
+			Snapshots:           !c.instanceOnly,
+			Live:                c.live,
 			Disconnect: func() {
 				for connName, conn := range c.conns {
 					if connName != api.SecretNameControl {
@@ -319,9 +348,13 @@ func (c *migrationSink) do(instOp *operationlock.InstanceOperation) error {
 			ClusterMoveSourceName: c.clusterMoveSourceName,
 			StoragePool:           c.storagePool,
 		},
-		InstanceOperation:   instOp,
-		Refresh:             c.refresh,
-		RefreshExcludeOlder: c.refreshExcludeOlder,
+		InstanceOperation:     instOp,
+		Refresh:               c.refresh,
+		RefreshExcludeOlder:   c.refreshExcludeOlder,
+		AllowDependentVolumes: c.allowDependentVolumes,
+		AllowBaseImage:        c.allowBaseImage,
+
+		DependentVolumeCreated: c.dependentVolumeCreated,
 	})
 	if err != nil {
 		l.Error("Failed migration on target", logger.Ctx{"err": err})

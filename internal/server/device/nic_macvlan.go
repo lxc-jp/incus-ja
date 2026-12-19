@@ -258,8 +258,10 @@ func (d *nicMACVLAN) Start() (*deviceConfig.RunConfig, error) {
 	// Decide which parent we should use based on VLAN setting.
 	actualParentName := network.GetHostDevice(d.config["parent"], d.config["vlan"])
 
-	// Record the temporary device name used for deletion later.
-	saveData["host_name"], err = d.generateHostName("mac", d.config["hwaddr"])
+	// Reuse the recorded name so that an interface left over from an unclean stop gets replaced.
+	saveData["host_name"] = d.volatileGet()["host_name"]
+
+	err = d.generateAndPersistHostName(saveData, "mac")
 	if err != nil {
 		return nil, err
 	}
@@ -389,6 +391,11 @@ func (d *nicMACVLAN) Start() (*deviceConfig.RunConfig, error) {
 
 // Stop is run when the device is removed from the instance.
 func (d *nicMACVLAN) Stop() (*deviceConfig.RunConfig, error) {
+	// Ignore detached NICs.
+	if !util.IsTrueOrEmpty(d.config["attached"]) {
+		return &deviceConfig.RunConfig{}, nil
+	}
+
 	v := d.volatileGet()
 	runConf := deviceConfig.RunConfig{
 		PostHooks: []func() error{d.postStop},
@@ -439,6 +446,12 @@ func (d *nicMACVLAN) postStop() error {
 	}
 
 	return nil
+}
+
+// Remove is run when the device is removed from the instance or the instance is deleted.
+func (d *nicMACVLAN) Remove(cleanupDependencies bool) error {
+	// Clear what an unclean stop left behind, this is a no-op after a clean one.
+	return d.postStop()
 }
 
 // UpdatableFields returns a list of fields that can be updated without triggering a device remove & add.

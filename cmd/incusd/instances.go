@@ -207,7 +207,7 @@ var instanceNVRAMCmd = APIEndpoint{
 	Name: "instanceNVRAM",
 	Path: "instances/{name}/nvram",
 
-	Get:   APIEndpointAction{Handler: instanceNVRAMGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanView, "name")},
+	Get:   APIEndpointAction{Handler: instanceNVRAMGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
 	Patch: APIEndpointAction{Handler: instanceNVRAMPatch, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
 }
 
@@ -215,7 +215,7 @@ var instanceNVRAMGUIDCmd = APIEndpoint{
 	Name: "instanceNVRAM",
 	Path: "instances/{name}/nvram/{guid}",
 
-	Get: APIEndpointAction{Handler: instanceNVRAMGUIDGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanView, "name")},
+	Get: APIEndpointAction{Handler: instanceNVRAMGUIDGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
 }
 
 var instanceNVRAMGUIDVarCmd = APIEndpoint{
@@ -223,7 +223,7 @@ var instanceNVRAMGUIDVarCmd = APIEndpoint{
 	Path: "instances/{name}/nvram/{guid}/{var}",
 
 	Delete: APIEndpointAction{Handler: instanceNVRAMGUIDVarDelete, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
-	Get:    APIEndpointAction{Handler: instanceNVRAMGUIDVarGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanView, "name")},
+	Get:    APIEndpointAction{Handler: instanceNVRAMGUIDVarGet, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
 	Put:    APIEndpointAction{Handler: instanceNVRAMGUIDVarPut, AccessHandler: allowPermission(auth.ObjectTypeInstance, auth.EntitlementCanEdit, "name")},
 }
 
@@ -275,6 +275,12 @@ func bulkStartInstances(instances []instance.Instance) ([]instance.Instance, []i
 // Returns true if boot.autostart is enabled or boot.autostart is not set and instance was previously running.
 func instanceShouldAutoStart(inst instance.Instance) bool {
 	config := inst.ExpandedConfig()
+
+	// Start protected instances can't be started.
+	if util.IsTrue(config["security.protection.start"]) {
+		return false
+	}
+
 	autoStart := config["boot.autostart"]
 	lastState := config["volatile.last_state.power"]
 
@@ -282,7 +288,8 @@ func instanceShouldAutoStart(inst instance.Instance) bool {
 }
 
 // instanceStart starts a single instance and returns whether it got started.
-func instanceStart(s *state.State, inst instance.Instance) bool {
+// The limiter slot held by the caller is given up while waiting to retry.
+func instanceStart(s *state.State, limit *instanceLimiter, inst instance.Instance) bool {
 	// Let's make up to 3 attempts to start instances.
 	maxAttempts := 3
 
@@ -322,9 +329,12 @@ func instanceStart(s *state.State, inst instance.Instance) bool {
 
 			instLogger.Warn("Failed auto start instance attempt", logger.Ctx{"attempt": attempt, "maxAttempts": maxAttempts, "err": err})
 
-			if attempt >= maxAttempts {
+			// Don't retry errors that another attempt can't fix.
+			permanent := api.StatusErrorCheck(err, http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound)
+
+			if permanent || attempt >= maxAttempts {
 				warnErr := s.DB.Cluster.Transaction(s.ShutdownCtx, func(ctx context.Context, tx *db.ClusterTx) error {
-					// If unable to start after 3 tries, record a warning.
+					// Record a warning for instances that couldn't be started.
 					return tx.UpsertWarning(ctx, s.ServerName, inst.Project().Name, cluster.TypeInstance, inst.ID(), warningtype.InstanceAutostartFailure, fmt.Sprintf("%v", err))
 				})
 				if warnErr != nil {
@@ -336,7 +346,9 @@ func instanceStart(s *state.State, inst instance.Instance) bool {
 				return false
 			}
 
+			limit.release()
 			time.Sleep(5 * time.Second)
+			limit.acquire(inst.Project().Name)
 
 			continue
 		}
@@ -542,7 +554,7 @@ func instancesStart(s *state.State, instances []instance.Instance) {
 
 	_ = instancesPerProject(instances, func(projectInstances []instance.Instance) error {
 		return instancesInStartOrder(s.ShutdownCtx, limit, projectInstances, "Failed to start instances", func(inst instance.Instance) (bool, error) {
-			return instanceStart(s, inst), nil
+			return instanceStart(s, limit, inst), nil
 		})
 	})
 }
@@ -707,6 +719,12 @@ func instanceShutdown(s *state.State, inst instance.Instance, forceCh <-chan str
 		shutdown := func() {
 			err := inst.Shutdown(timeout)
 			if err != nil {
+				// The instance shut down, so the failure isn't a reason to force it.
+				if instanceIsStopped(inst) {
+					logger.Warn("Failed completing instance shutdown", logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "err": err})
+					return
+				}
+
 				logger.Warn("Failed shutting down instance, forcefully stopping", logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "timeout": timeout, "err": err})
 				markForced(fmt.Sprintf("Didn't shut down within %s during server shutdown", timeout))
 				err = inst.Stop(false)
@@ -764,13 +782,6 @@ func instanceShutdown(s *state.State, inst instance.Instance, forceCh <-chan str
 				logger.Error("Failed forcefully stopping instance", logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "err": err})
 			}
 		}()
-	}
-
-	if inst.ID() > 0 {
-		// If DB was available then the instance shutdown process will have set
-		// the last power state to STOPPED, so set that back to RUNNING so that
-		// when the daemon restarts the instance will be started again.
-		_ = inst.VolatileSet(map[string]string{"volatile.last_state.power": instance.PowerStateRunning})
 	}
 }
 
@@ -845,6 +856,12 @@ func instanceShutdownOrForceStop(s *state.State, inst instance.Instance, during 
 	timeout := time.Duration(val) * time.Second
 
 	err = inst.Shutdown(timeout)
+	if err != nil && instanceIsStopped(inst) {
+		// The instance shut down, so the failure isn't a reason to force it.
+		logger.Warn("Failed completing instance shutdown", logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "err": err})
+		err = nil
+	}
+
 	if err != nil {
 		logger.Warn("Failed shutting down instance, forcing stop", logger.Ctx{"project": inst.Project().Name, "instance": inst.Name(), "timeout": timeout, "err": err})
 		instanceForcedStopWarn(s, inst, fmt.Sprintf("Didn't shut down within %s during %s", timeout, during))
@@ -860,6 +877,11 @@ func instanceShutdownOrForceStop(s *state.State, inst instance.Instance, during 
 	instanceForcedStopResolve(s, inst)
 
 	return nil
+}
+
+// instanceIsStopped returns whether the instance is fully stopped.
+func instanceIsStopped(inst instance.Instance) bool {
+	return strings.EqualFold(inst.State(), api.Stopped.String())
 }
 
 // instanceForcedStopWarn records that the instance had to be forcefully stopped.

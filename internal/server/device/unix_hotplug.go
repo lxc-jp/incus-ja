@@ -13,6 +13,7 @@ import (
 	"github.com/lxc/incus/v7/internal/server/instance"
 	"github.com/lxc/incus/v7/internal/server/instance/instancetype"
 	"github.com/lxc/incus/v7/shared/logger"
+	"github.com/lxc/incus/v7/shared/revert"
 	"github.com/lxc/incus/v7/shared/util"
 	"github.com/lxc/incus/v7/shared/validate"
 )
@@ -125,6 +126,8 @@ func (d *unixHotplug) Register() error {
 	// Extract variables needed to run the event hook so that the reference to this device
 	// struct is not needed to be kept in memory.
 	devicesPath := d.inst.DevicesPath()
+	projectName := d.inst.Project().Name
+	instanceName := d.inst.Name()
 	devConfig := d.config
 	deviceName := d.name
 	state := d.state
@@ -137,6 +140,12 @@ func (d *unixHotplug) Register() error {
 		case "add":
 			if !unixHotplugIsOurDevice(devConfig, &e) {
 				return nil, nil
+			}
+
+			// A handler can outlive its device, so check that the instance still has it before adding anything.
+			err := instanceCheckDevice(state, projectName, instanceName, deviceName, devConfig["type"])
+			if err != nil {
+				return nil, err
 			}
 
 			if e.Subsystem == "block" {
@@ -187,30 +196,37 @@ func (d *unixHotplug) Start() (*deviceConfig.RunConfig, error) {
 	runConf := deviceConfig.RunConfig{}
 	runConf.PostHooks = []func() error{d.Register}
 
-	device := d.loadUnixDevice()
-	if d.isRequired() && device == nil {
+	devices := d.loadUnixDevices()
+	if d.isRequired() && len(devices) == 0 {
 		return nil, errors.New("Required Unix Hotplug device not found")
 	}
 
-	if device == nil {
-		return &runConf, nil
+	reverter := revert.New()
+	defer reverter.Fail()
+
+	reverter.Add(func() {
+		_ = unixDeviceDeleteFiles(d.state, d.inst.DevicesPath(), "unix", d.name, "")
+	})
+
+	// Set up every matching device, as the hotplug handler does.
+	for _, device := range devices {
+		devnum := device.Devnum()
+		major := uint32(devnum.Major())
+		minor := uint32(devnum.Minor())
+
+		var err error
+		if device.Subsystem() == "block" {
+			err = unixDeviceSetupBlockNum(d.state, d.inst.DevicesPath(), "unix", d.name, d.config, major, minor, device.Devnode(), false, &runConf)
+		} else {
+			err = unixDeviceSetupCharNum(d.state, d.inst.DevicesPath(), "unix", d.name, d.config, major, minor, device.Devnode(), false, &runConf)
+		}
+
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	devnum := device.Devnum()
-	major := uint32(devnum.Major())
-	minor := uint32(devnum.Minor())
-
-	// setup device
-	var err error
-	if device.Subsystem() == "block" {
-		err = unixDeviceSetupBlockNum(d.state, d.inst.DevicesPath(), "unix", d.name, d.config, major, minor, device.Devnode(), false, &runConf)
-	} else {
-		err = unixDeviceSetupCharNum(d.state, d.inst.DevicesPath(), "unix", d.name, d.config, major, minor, device.Devnode(), false, &runConf)
-	}
-
-	if err != nil {
-		return nil, err
-	}
+	reverter.Success()
 
 	return &runConf, nil
 }
@@ -241,9 +257,9 @@ func (d *unixHotplug) postStop() error {
 	return nil
 }
 
-// loadUnixDevice scans the host machine for unix devices with matching product/vendor ids
-// and returns the first matching device with the subsystem type char or block.
-func (d *unixHotplug) loadUnixDevice() *udev.Device {
+// loadUnixDevices scans the host machine for unix devices with matching product/vendor ids and PCI address
+// and returns all the matching devices that have a device node.
+func (d *unixHotplug) loadUnixDevices() []*udev.Device {
 	// Find device if exists
 	u := udev.Udev{}
 	e := u.NewEnumerate()
@@ -262,29 +278,15 @@ func (d *unixHotplug) loadUnixDevice() *udev.Device {
 		}
 	}
 
-	if d.config["pci"] != "" {
-		err := e.AddMatchProperty("ID_PCI_ID", d.config["pci"])
-		if err != nil {
-			logger.Warn("Failed to add property to device", logger.Ctx{"property_name": "ID_PCI_ID", "property_value": d.config["pci"], "err": err})
-		}
-	}
-
 	err := e.AddMatchIsInitialized()
 	if err != nil {
 		logger.Warn("Failed to add initialized property to device", logger.Ctx{"err": err})
 	}
 
 	devices, _ := e.Devices()
-	var device *udev.Device
-	for i := range devices {
-		device = devices[i]
-
+	var matches []*udev.Device
+	for _, device := range devices {
 		if device == nil {
-			continue
-		}
-
-		devnum := device.Devnum()
-		if devnum.Major() == 0 || devnum.Minor() == 0 {
 			continue
 		}
 
@@ -292,10 +294,24 @@ func (d *unixHotplug) loadUnixDevice() *udev.Device {
 			continue
 		}
 
-		if !strings.HasPrefix(device.Subsystem(), "usb") {
-			return device
+		// Hotplug events are only handled for devices with those properties (hidraw excepted).
+		vendor := device.PropertyValue("ID_VENDOR_ID")
+		product := device.PropertyValue("ID_MODEL_ID")
+		if (vendor == "" || product == "") && device.Subsystem() != "hidraw" {
+			continue
+		}
+
+		// The enumerator returns devices matching any one property, so check all the filters here.
+		event := UnixHotplugEvent{
+			Vendor:  vendor,
+			Product: product,
+			PCI:     UnixHotplugPCIAddress(device.Devpath()),
+		}
+
+		if unixHotplugIsOurDevice(d.config, &event) {
+			matches = append(matches, device)
 		}
 	}
 
-	return nil
+	return matches
 }

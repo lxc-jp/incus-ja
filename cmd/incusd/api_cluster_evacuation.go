@@ -402,9 +402,26 @@ func evacuateInstances(ctx context.Context, opts evacuateOpts) error {
 
 	limit := newInstanceLimiter(max(runtime.NumCPU()/16, 1))
 
-	return instancesPerProject(opts.instances, func(projectInstances []instance.Instance) error {
-		return evacuateProjectInstances(ctx, limit, projectInstances, opts)
-	})
+	// Instances staying on the member may provide services to the others, so stop them last.
+	var moving, staying []instance.Instance
+	for _, inst := range opts.instances {
+		if evacuateActionStays(evacuateInstanceAction(inst, opts.mode)) {
+			staying = append(staying, inst)
+		} else {
+			moving = append(moving, inst)
+		}
+	}
+
+	for _, instances := range [][]instance.Instance{moving, staying} {
+		err := instancesPerProject(instances, func(projectInstances []instance.Instance) error {
+			return evacuateProjectInstances(ctx, limit, projectInstances, opts)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // evacuateProjectInstances evacuates the instances of a single project.
@@ -710,7 +727,7 @@ func restoreClusterMember(d *Daemon, r *http.Request, skipInstances bool) respon
 		})
 
 		// Restart the networks.
-		err = networkStartup(d.State)
+		err = networkStartup(d.State, d.stateReady.Done())
 		if err != nil {
 			return err
 		}
@@ -726,12 +743,10 @@ func restoreClusterMember(d *Daemon, r *http.Request, skipInstances bool) respon
 
 		limit := newInstanceLimiter(max(runtime.NumCPU()/16, 1))
 
-		err = instancesPerProject(restoring, func(projectInstances []instance.Instance) error {
+		// Instances that can't be restored get reported at the end, they don't keep the member out of service.
+		restoreErr := instancesPerProject(restoring, func(projectInstances []instance.Instance) error {
 			return restoreProjectInstances(s, r, op, originName, limit, projectInstances, localInstances)
 		})
-		if err != nil {
-			return err
-		}
 
 		// Set node status to CREATED.
 		err = evacuateClusterSetState(s, originName, db.ClusterMemberStateCreated)
@@ -743,7 +758,7 @@ func restoreClusterMember(d *Daemon, r *http.Request, skipInstances bool) respon
 
 		s.Events.SendLifecycle(api.ProjectDefaultName, lifecycle.ClusterMemberRestored.Event(originName, op.Requestor(), nil))
 
-		return nil
+		return restoreErr
 	}
 
 	op, err := operations.OperationCreate(s, "", operations.OperationClassTask, operationtype.ClusterMemberRestore, nil, nil, run, nil, nil, r)
@@ -947,7 +962,13 @@ func restoreClusterMemberFunc(inst instance.Instance, op *operations.Operation, 
 		return fmt.Errorf("Failed to update instance %q: %w", inst.Name(), err)
 	}
 
-	if !isRunning || liveOrNearLive {
+	// A live migrated instance is still running.
+	if isRunning && liveOrNearLive {
+		return nil
+	}
+
+	// Also start instances that a failed evacuation left stopped.
+	if !isRunning && config["volatile.last_state.power"] != instance.PowerStateRunning {
 		return nil
 	}
 
@@ -1226,6 +1247,22 @@ func healClusterMember(d *Daemon, op *operations.Operation, name string) error {
 		// Ignore anything using a local storage pool.
 		if !pool.Driver().Info().Remote {
 			return nil
+		}
+
+		// Ignore instances with additional disks on local storage, which can't be recovered either.
+		for _, dev := range inst.ExpandedDevices() {
+			if dev["type"] != "disk" || dev["path"] == "/" || dev["pool"] == "" {
+				continue
+			}
+
+			diskPool, err := storagePools.LoadByName(s, dev["pool"])
+			if err != nil {
+				return err
+			}
+
+			if !diskPool.Driver().Info().Remote {
+				return nil
+			}
 		}
 
 		// Migrate the instance.

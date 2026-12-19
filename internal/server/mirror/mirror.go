@@ -38,15 +38,32 @@ const delay = 500 * time.Millisecond
 var (
 	mirrorsMu sync.Mutex
 	mirrors   = map[string]*Mirror{}
+	held      = map[string]struct{}{}
 )
+
+// Hold makes the mirrors started under prefix skip their initial sync and stay paused until resumed.
+func Hold(prefix string) {
+	mirrorsMu.Lock()
+	defer mirrorsMu.Unlock()
+
+	held[prefix] = struct{}{}
+}
+
+// Release ends the effect of Hold on new mirrors, those already started stay paused.
+func Release(prefix string) {
+	mirrorsMu.Lock()
+	defer mirrorsMu.Unlock()
+
+	delete(held, prefix)
+}
 
 // Start replicates the files of local matching filter into persistent, syncing them all first.
 func Start(local string, persistent string, filter func(name string) bool) error {
 	mirrorsMu.Lock()
-	defer mirrorsMu.Unlock()
 
 	_, ok := mirrors[local]
 	if ok {
+		mirrorsMu.Unlock()
 		return nil
 	}
 
@@ -58,18 +75,43 @@ func Start(local string, persistent string, filter func(name string) bool) error
 		pending:    map[string]struct{}{},
 	}
 
-	// The local directory was just seeded, so don't treat missing files as deletions.
-	err := m.syncAll(false)
+	// Leave the persistent directory alone while held.
+	for prefix := range held {
+		if local == prefix || strings.HasPrefix(local, prefix+"/") {
+			mirrors[local] = m
+			mirrorsMu.Unlock()
+
+			return nil
+		}
+	}
+
+	// Watch first so that a Stop during the initial sync finds a complete mirror.
+	err := m.watch()
 	if err != nil {
+		mirrorsMu.Unlock()
 		return err
 	}
 
-	err = m.watch()
-	if err != nil {
-		return err
-	}
-
+	// Register with the sync lock held so that the initial sync comes first without holding up other mirrors.
+	m.syncMu.Lock()
 	mirrors[local] = m
+	mirrorsMu.Unlock()
+
+	// The local directory was just seeded, so don't treat missing files as deletions.
+	err = m.syncAllLocked(false)
+	m.syncMu.Unlock()
+	if err != nil {
+		mirrorsMu.Lock()
+		if mirrors[local] == m {
+			delete(mirrors, local)
+		}
+
+		mirrorsMu.Unlock()
+
+		m.unwatch()
+
+		return err
+	}
 
 	return nil
 }
@@ -289,6 +331,11 @@ func (m *Mirror) syncAll(prune bool) error {
 	m.syncMu.Lock()
 	defer m.syncMu.Unlock()
 
+	return m.syncAllLocked(prune)
+}
+
+// syncAllLocked is syncAll for callers holding syncMu.
+func (m *Mirror) syncAllLocked(prune bool) error {
 	m.mu.Lock()
 	m.pending = map[string]struct{}{}
 	m.mu.Unlock()
@@ -375,5 +422,7 @@ func syncFile(local *os.Root, persistent *os.Root, name string) error {
 		return nil
 	}
 
-	return copyFile(local, name, persistent, name)
+	_, err = copyFile(local, name, persistent, name, -1)
+
+	return err
 }

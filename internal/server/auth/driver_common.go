@@ -33,6 +33,10 @@ func (c *commonAuthorizer) init(driverName string, l logger.Logger) error {
 type requestDetails struct {
 	common.RequestDetails
 
+	// url is only turned into the URL field by actualDetails.
+	url *url.URL
+
+	forwardedAddress  string
 	forwardedUsername string
 	forwardedProtocol string
 	forwardedClaims   map[string]any
@@ -48,6 +52,16 @@ func (r *requestDetails) isInternalOrUnix() bool {
 	}
 
 	return false
+}
+
+// isClusterInternal reports whether the request comes from another cluster member acting for itself.
+func (r *requestDetails) isClusterInternal() bool {
+	return r.Protocol == "cluster" && (r.forwardedProtocol == "cluster" || (r.forwardedProtocol == "" && r.forwardedAddress == ""))
+}
+
+// isForwardedUntrusted reports whether the request was forwarded by another cluster member for an untrusted client.
+func (r *requestDetails) isForwardedUntrusted() bool {
+	return r.Protocol == "cluster" && r.forwardedProtocol == "" && r.forwardedAddress != ""
 }
 
 func (r *requestDetails) username() string {
@@ -81,7 +95,7 @@ func (r *requestDetails) actualDetails() *common.RequestDetails {
 		IsAllProjectsRequest: r.IsAllProjectsRequest,
 		ProjectName:          r.ProjectName,
 		Claims:               r.claims(),
-		URL:                  r.URL,
+		URL:                  r.url.RequestURI(),
 		Path:                 r.Path,
 		Query:                r.Query,
 		Method:               r.Method,
@@ -113,6 +127,15 @@ func (c *commonAuthorizer) requestDetails(r *http.Request) (*requestDetails, err
 	protocol, ok := val.(string)
 	if !ok {
 		return nil, errors.New("Request context protocol has incorrect type")
+	}
+
+	var forwardedAddress string
+	val = r.Context().Value(request.CtxForwardedAddress)
+	if val != nil {
+		forwardedAddress, ok = val.(string)
+		if !ok {
+			return nil, errors.New("Request context forwarded address has incorrect type")
+		}
 	}
 
 	var forwardedUsername string
@@ -151,7 +174,7 @@ func (c *commonAuthorizer) requestDetails(r *http.Request) (*requestDetails, err
 		}
 	}
 
-	values, err := url.ParseQuery(r.URL.RawQuery)
+	values, err := request.Query(r)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to parse request query parameters: %w", err)
 	}
@@ -163,12 +186,14 @@ func (c *commonAuthorizer) requestDetails(r *http.Request) (*requestDetails, err
 			IsAllProjectsRequest: util.IsTrue(values.Get("all-projects")),
 			ProjectName:          request.ProjectParam(r),
 			Claims:               claims,
-			URL:                  r.URL.RequestURI(),
 			Path:                 r.URL.Path,
-			Query:                r.URL.Query(),
+			Query:                values,
 			Method:               r.Method,
 		},
 
+		url: r.URL,
+
+		forwardedAddress:  forwardedAddress,
 		forwardedUsername: forwardedUsername,
 		forwardedProtocol: forwardedProtocol,
 		forwardedClaims:   forwardedClaims,
