@@ -53,7 +53,7 @@ incus network load-balancer create <network_name> <listen_address> [configuratio
 
 有効なリッスンアドレスは以下の要件を満たす必要があります:
 
-- 許可されるリッスンアドレスはアップリンクのネットワークの `ipv{n}.routes` 設定またはプロジェクトの {config:option}`project-restricted:restricted.networks.subnets` 設定（設定されている場合）に定義されている必要があります。
+- 利用可能なリッスンアドレスはアップリンクネットワークの`ipv{n}.routes`設定で許可されるか、あるいは制限されたプロジェクトでは、プロジェクトの`restricted.networks.subnets`設定で定義されていなければなりません（設定がない場合、制限されたプロジェクトはリッスンアドレスを使えません）。
 - リッスンアドレスは他のネットワークやネットワーク内のエンティティで使用されているサブネットと重なってはいけません。
 
 (network-load-balancers-backend-specifications)=
@@ -100,6 +100,9 @@ incus network load-balancer port add <network_name> <listen_address> <protocol> 
 
 単一のリッスンポートまたは一組のポートを指定できます。
 指定されたバックエンドはポートのリッスンポート設定と互換性があるターゲットポート設定を持たなければなりません。
+
+各リッスンポートはポート設定のそれぞれのバックエンドのロードバランスされます。
+ネットワークロードバランサーはリッスンポートとバックエンドの組み合わせ数が合計で1048576に制限されます。
 
 ### ポートのプロパティ
 

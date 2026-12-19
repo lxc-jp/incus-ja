@@ -90,6 +90,23 @@ go tool pprof heap.pprof
 pprof -tls_cert ~/.config/incus/client.crt -tls_key ~/.config/incus/client.key "https+insecure://192.0.2.10:8443/internal/debug/pprof/profile?seconds=30"
 ```
 
+## `incusd`に保持されているロックを調査
+
+インスタンスやストレージのアクションが進まない時、サーバーが現在保持しているロックを`/internal/debug/locks`のAPIで一覧表示できます。
+プロファイルと同じように、これはサーバーの管理を許可されたクライアントに限定されます。
+
+```bash
+incus query my-remote:/internal/debug/locks
+```
+
+出力は2つのセクションからなります：
+
+- `instance_operations` はアクション（`start`、`stop`、`migrate`、…）を実行中のインスタンスを、ある場合は対応するAPI操作とともに、一覧表示します。
+- `named` は他の排他的ロックを一覧表示します。主なロックはストレージ、ネットワーク、イメージ操作で取得されるもので、それぞれが待っているリクエストの数とともに出力されます。
+
+各エントリーにはロックを取得した日時を含みます。
+クラスターでは、各メンバーは自身のロックのみをレポートします。指定のメンバーについて調べるには`?target=<member>`をパスに追加してください。
+
 ## Incusデータベースをデバッグ
 
 グローバル{ref}`データベース <database>`のファイルは Incus のデータディレクトリー（`/var/lib/incus/database/global`）の`./database/global`サブディレクトリーの下に格納されます。

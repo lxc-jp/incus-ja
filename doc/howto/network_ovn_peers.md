@@ -29,6 +29,8 @@
     incus network peer create <network1> <peering_name> <project2/network2> [configuration_options] --project=<project1>
     incus network peer create <network2> <peering_name> <project1/network1> [configuration_options] --project=<project2>
 
+制限されたプロジェクトでは、別のプロジェクトのネットワークとのピアリングはプロジェクトが{config:option}`project-restricted:restricted.networks.peers`にリストされている場合にのみ許可されます。
+
 ネットワーク統合を使ったリモートのピアリングは以下のように作成します:
 
     incus network peer create <network1> <peering_name> <integration name> [configuration_options] --type=remote

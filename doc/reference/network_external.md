@@ -16,4 +16,5 @@ Incus は以下の外部ネットワークタイプをサポートします:
 /reference/network_macvlan
 /reference/network_sriov
 /reference/network_physical
+/reference/network_routed
 ```

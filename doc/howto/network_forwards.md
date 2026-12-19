@@ -61,7 +61,7 @@ incus network forward create <network_name> <listen_address> [configuration_opti
 
 #### OVN ネットワーク
 
-- 利用可能なリッスンアドレスはアップリンクネットワークの `ipv{n}.routes` 設定か（設定されている場合は）プロジェクトの `restricted.networks.subnets` 設定で定義されていなければなりません。
+- 利用可能なリッスンアドレスはアップリンクネットワークの`ipv{n}.routes`設定で許可されるか、あるいは制限されたプロジェクトでは、プロジェクトの`restricted.networks.subnets`設定で定義されていなければなりません（設定がない場合、制限されたプロジェクトはリッスンアドレスを使えません）。
 - リッスンアドレスは他のネットワークで使用中のサブネットとオーバーラップはできません。
 
 (network-forwards-port-specifications)=

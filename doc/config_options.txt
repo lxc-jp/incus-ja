@@ -922,6 +922,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv4.address devices-nic_ipvlan
 :shortdesc: "インスタンスに追加するIPv4静的アドレスのカンマ区切りリスト（`l2`モードでは、CIDR形式か`/24`のサブネットの単一アドレスで指定可能）"
 :type: "string"
+制限されたプロジェクトでは、最大256個のアドレスを設定できます。
 
 ```
 
@@ -935,12 +936,14 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv4.host_table devices-nic_ipvlan
 :shortdesc: "（メインのルーティングテーブルに加えて）IPv4の静的ルートを追加する先のカスタムポリシー・ルーティングテーブルID"
 :type: "integer"
+`local`ルーティングテーブル（255）は使えません。
 
 ```
 
 ```{config:option} ipv6.address devices-nic_ipvlan
 :shortdesc: "インスタンスに追加するIPv6静的アドレスのカンマ区切りリスト（`l2`モードでは、CIDR 形式か`/64`のサブネットの単一アドレスで指定可能）"
 :type: "string"
+制限されたプロジェクトでは、最大256個のアドレスを設定できます。
 
 ```
 
@@ -954,6 +957,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv6.host_table devices-nic_ipvlan
 :shortdesc: "（メインのルーティングテーブルに加えて）IPv6の静的ルートを追加する先のカスタムポリシー・ルーティングテーブルID"
 :type: "integer"
+`local`ルーティングテーブル（255）は使えません。
 
 ```
 
@@ -1305,7 +1309,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :managed: "no"
 :shortdesc: "どのACLルールにもマッチしないエグレス・トラフィックに使うアクション"
 :type: "string"
-
+ネットワークが自身のACLを持つ場合、これはネットワークのデフォルトアクションと異なる値にはできません。
 ```
 
 ```{config:option} security.acls.default.egress.logged devices-nic_ovn
@@ -1321,7 +1325,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :managed: "no"
 :shortdesc: "どのACLルールにもマッチしないイングレス・トラフィックに使うアクション"
 :type: "string"
-
+ネットワークが自身のACLを持つ場合、これはネットワークのデフォルトアクションと異なる値にはできません。
 ```
 
 ```{config:option} security.acls.default.ingress.logged devices-nic_ovn
@@ -1670,6 +1674,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv4.address devices-nic_routed
 :shortdesc: "インスタンスに追加するIPv4静的アドレスのカンマ区切りリスト"
 :type: "string"
+制限されたプロジェクトでは、最大256個のアドレスを設定できます。
 
 ```
 
@@ -1699,6 +1704,9 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :default: "254"
 :shortdesc: "IPv4静的ルートを追加する先のルーティングテーブルIDのカンマ区切りリスト"
 :type: "string"
+`vrf`が設定されている場合、ルートは常にVRFのテーブルに追加され、デフォルトでは他のテーブルには追加されません。
+`local`ルーティングテーブル（255）は使えません。
+制限されたプロジェクトでは、最大16個のテーブルを設定できます。
 
 ```
 
@@ -1712,12 +1720,14 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv4.routes devices-nic_routed
 :shortdesc: "ホスト上でNICに追加するIPv4静的ルートのカンマ区切りリスト（L2 ARP/NDPプロキシを除く）"
 :type: "string"
+制限されたプロジェクトでは、最大256個のルートを設定できます。
 
 ```
 
 ```{config:option} ipv6.address devices-nic_routed
 :shortdesc: "インスタンスに追加するIPv6静的アドレスのカンマ区切りリスト"
 :type: "string"
+制限されたプロジェクトでは、最大256個のアドレスを設定できます。
 
 ```
 
@@ -1747,6 +1757,9 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :default: "254"
 :shortdesc: "IPv6静的ルートを追加する先のルーティングテーブルIDのカンマ区切りリスト"
 :type: "string"
+`vrf`が設定されている場合、ルートは常にVRFのテーブルに追加され、デフォルトでは他のテーブルには追加されません。
+`local`ルーティングテーブル（255）は使えません。
+制限されたプロジェクトでは、最大16個のテーブルを設定できます。
 
 ```
 
@@ -1760,6 +1773,7 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} ipv6.routes devices-nic_routed
 :shortdesc: "ホスト上でNICに追加するIPv6静的ルートのカンマ区切りリスト（L2 ARP/NDPプロキシを除く）"
 :type: "string"
+制限されたプロジェクトでは、最大256個のルートを設定できます。
 
 ```
 
@@ -1839,6 +1853,12 @@ VMでは、このオプションはファイルシステムディスクデバイ
 ```{config:option} name devices-nic_routed
 :default: "カーネルが割り当て"
 :shortdesc: "インスタンス内でのインターフェース名"
+:type: "string"
+
+```
+
+```{config:option} network devices-nic_routed
+:shortdesc: "（直接`nictype`を指定する代わりに）デバイスのリンク先のマネージドのネットワーク"
 :type: "string"
 
 ```
@@ -2649,6 +2669,8 @@ VMでは、このオプションはファイルシステムディスクデバイ
 :shortdesc: "インスタンスが必要なドライバーのケイパビリティ"
 :type: "string"
 指定されたドライバーのケイパビリティは`libnvidia-container NVIDIA_DRIVER_CAPABILITIES`を設定するのに使われます。
+`compute`、`compat32`、`display`、`graphics`、`ngx`、`utility`、`video`のカンマ区切りリストまたは`all`。
+
 ```
 
 ```{config:option} nvidia.require.cuda instance-nvidia
@@ -3297,6 +3319,15 @@ SELinux rootfsラベリングの振る舞いを制御します。
 
 ```
 
+```{config:option} security.sev.policy.snp instance-security
+:condition: "virtual machine"
+:defaultdesc: "`false`"
+:liveupdate: "no"
+:shortdesc: "このVMでAMD SEV-SNP （SEV Secure Nested Paging）を有効にするかどうか"
+:type: "bool"
+
+```
+
 ```{config:option} security.sev.session.data instance-security
 :condition: "virtual machine"
 :defaultdesc: "`true`"
@@ -3541,6 +3572,18 @@ cron設定自体がカンマを含むため、他の多くの設定キーと異�
 :shortdesc: "使用中のIOバス"
 :type: "string"
 この値は`io.bus=auto`の場合に使用され、登録されている実際のIOバスに設定されます。
+```
+
+```{config:option} volatile.<name>.ipv4.address instance-volatile
+:shortdesc: "Assigned IPv4 address"
+:type: "string"
+`routed`ネットワークのNICに`ipv4.address`プロパティーが設定されていない場合にネットワークの`ipv4.subnets`からアドレスが割り当てられます。
+```
+
+```{config:option} volatile.<name>.ipv6.address instance-volatile
+:shortdesc: "Assigned IPv6 address"
+:type: "string"
+`routed`ネットワークのNICに`ipv6.address`プロパティーが設定されていない場合にネットワークの`ipv6.subnets`からアドレスが割り当てられます。
 ```
 
 ```{config:option} volatile.<name>.last_state.created instance-volatile
@@ -4641,7 +4684,7 @@ NVIDIA仮想GPUインスタンスUUID。
 ```{config:option} bridge.hwaddr network_ovn-common
 :shortdesc: "仮想ブリッジインタフェースのMACアドレス"
 :type: "string"
-
+制限されたプロジェクトでは、アップリンクネットワークのルーターポートは生成されたMACアドレスを維持します。
 ```
 
 ```{config:option} bridge.mtu network_ovn-common
@@ -5139,6 +5182,113 @@ NVIDIA仮想GPUインスタンスUUID。
 ```
 
 <!-- config group network_physical-ovn end -->
+<!-- config group network_routed-common start -->
+```{config:option} dns.nameservers network_routed-common
+:shortdesc: "DHCPクライアントに公告するDNSサーバーのIPアドレス"
+:type: "string"
+
+```
+
+```{config:option} gvrp network_routed-common
+:defaultdesc: "`false`"
+:shortdesc: "GARP VLAN Registration Protocolを使ってVLANを登録します"
+:type: "bool"
+
+```
+
+```{config:option} mtu network_routed-common
+:shortdesc: "このネットワークにリンクするrouted NICに引き継がれるMTU"
+:type: "integer"
+
+```
+
+```{config:option} parent network_routed-common
+:shortdesc: "隣のプロキシーエントリーに使われる既存のインターフェース"
+:type: "string"
+
+```
+
+```{config:option} vlan network_routed-common
+:shortdesc: "このネットワークにリンクするrouted NICに引き継がれるVLAN ID"
+:type: "integer"
+
+```
+
+```{config:option} vrf network_routed-common
+:shortdesc: "このネットワークにリンクするrouted NICに引き継がれるVRF"
+:type: "string"
+
+```
+
+<!-- config group network_routed-common end -->
+<!-- config group network_routed-ipv4 start -->
+```{config:option} ipv4.dhcp network_routed-ipv4
+:defaultdesc: "`true`"
+:shortdesc: "仮想マシンのNICのIPv4アドレスをDHCPで配布するかどうか"
+:type: "bool"
+
+```
+
+```{config:option} ipv4.gateway network_routed-ipv4
+:defaultdesc: "`auto`"
+:shortdesc: "routed NICで引き継がれるIPv4ゲートウェイモード（auto`か`none`）"
+:type: "string"
+
+```
+
+```{config:option} ipv4.host_address network_routed-ipv4
+:shortdesc: "routed NICで引き継がれるホスト側のIPv4ゲートウェイアドレス"
+:type: "string"
+
+```
+
+```{config:option} ipv4.host_tables network_routed-ipv4
+:shortdesc: "routed NICで引き継がれるカンマ区切りのルーティングテーブルID"
+:type: "string"
+
+```
+
+```{config:option} ipv4.subnets network_routed-ipv4
+:shortdesc: "routed NICのアドレスの範囲と割り当ての範囲を示すIPv4サブネットのカンマ区切りリスト"
+:type: "string"
+
+```
+
+<!-- config group network_routed-ipv4 end -->
+<!-- config group network_routed-ipv6 start -->
+```{config:option} ipv6.dhcp network_routed-ipv6
+:defaultdesc: "`true`"
+:shortdesc: "仮想マシンのNICのIPv6アドレスをDHCPv6で配布するかどうか"
+:type: "bool"
+
+```
+
+```{config:option} ipv6.gateway network_routed-ipv6
+:defaultdesc: "`auto`"
+:shortdesc: "routed NICで引き継がれるIPv6ゲートウェイモード（auto`か`none`）"
+:type: "string"
+
+```
+
+```{config:option} ipv6.host_address network_routed-ipv6
+:shortdesc: "routed NICで引き継がれるホスト側のIPv6ゲートウェイアドレス"
+:type: "string"
+
+```
+
+```{config:option} ipv6.host_tables network_routed-ipv6
+:shortdesc: "routed NICで引き継がれるカンマ区切りのルーティングテーブルID"
+:type: "string"
+
+```
+
+```{config:option} ipv6.subnets network_routed-ipv6
+:shortdesc: "routed NICのアドレスの範囲と割り当ての範囲を示すIPv6サブネットのカンマ区切りリスト"
+:type: "string"
+
+```
+
+<!-- config group network_routed-ipv6 end -->
 <!-- config group network_sriov-common start -->
 ```{config:option} failover network_sriov-common
 :condition: "-"
@@ -5379,6 +5529,7 @@ NVIDIA仮想GPUインスタンスUUID。
 設定できる値は`allow`、`block`、`full`です。
 `allow`に設定すると、通常安全なインターセプションオプションは許可されます。
 ファイルシステムのマウントはブロックされたままです。
+`full`に設定すると、すべてのインターセプションのオプションが許可されます。
 ```
 
 ```{config:option} restricted.containers.lowlevel project-restricted
@@ -5451,7 +5602,7 @@ NVIDIA仮想GPUインスタンスUUID。
 - `managed`に設定すると、このオプションは`network=`が設定されいているネットワークデバイスの使用のみを許可します。
 - `allow`に設定すると、どのネットワークデバイスを使えるかについて制限はありません。
 
-`allow`に設定されない限り、ネットワークデバイスの`host_name`は設定できません。
+`allow`に設定されない限り、ネットワークデバイスの`host_name`、`vlan`、`vlan.tagged`、`vlan.ingress`は設定できません（`vlan`はネストされたOVNネットワークデバイスで引き続き使えます）。
 ```
 
 ```{config:option} restricted.devices.pci project-restricted
@@ -5515,6 +5666,13 @@ Possible values are `allow` or `block`.
 このオプションが設定されない場合、すべてのイメージサーバーにアクセスできます。
 ```
 
+```{config:option} restricted.migrations.servers project-restricted
+:shortdesc: "マイグレーションが接続できるサーバー"
+:type: "string"
+`pull`と`push`モードのマイグレーションが接続できる（オペレーションURLに現れる`host`または`host:port`形式の）サーバーのカンマ区切りリストを指定します。
+このオプションが設定されていない場合、制限されたプロジェクトは`pull`または`push`モードのマイグレーションを使えません。
+```
+
 ```{config:option} restricted.networks.access project-restricted
 :shortdesc: "このプロジェクト内でどのネットワーク名が使用できるか"
 :type: "string"
@@ -5532,12 +5690,21 @@ Possible values are `allow` or `block`.
 このプロジェクト内のネットワークで使用できるネットワーク統合のカンマ区切りリストを指定します。
 ```
 
+```{config:option} restricted.networks.peers project-restricted
+:defaultdesc: "`block`"
+:shortdesc: "このプロジェクト内でどのプロジェクトのネットワークとピアリングできるか"
+:type: "string"
+このプロジェクトのネットワークとピアリングできるプロジェクトのカンマ区切りリストを指定します。
+このプロジェクトのネットワークどうしのピアリングは常に許可されます。
+```
+
 ```{config:option} restricted.networks.subnets project-restricted
 :defaultdesc: "`block`"
 :shortdesc: "このプロジェクト内で使うためにどのネットワークサブネットが割り当てできるか"
 :type: "string"
 このプロジェクト内で使うために割り当てられるuplinkのネットワークからのネットワークサブネットのカンマ区切りリストを指定します。
 `<uplink>:<subnet>`の形式で指定します。
+指定しない場合、プロジェクトはOVNネットワークとNIC上の外部アドレスやルート（外部のルート、NAT無しのサブネット、NATアドレス、ネットワークフォワード、ロードバランサー）を一切使えません。
 ブリッジNIC上のホスト側のルートはそのネットワークにリストされているサブネット内である必要があります。
 ```
 
@@ -6197,6 +6364,13 @@ Lokiログエントリーのラベルとして使われる値のカンマ区切�
 :shortdesc: "配信リトライ回数、デフォルトは3"
 :type: "integer"
 
+```
+
+```{config:option} logging.NAME.target.tenant server-logging
+:scope: "global"
+:shortdesc: "Lokiイベントに使うテナントID"
+:type: "string"
+テナントIDは`X-Scope-OrgID`ヘッダーでLokiサーバーに送られます。
 ```
 
 ```{config:option} logging.NAME.target.type server-logging

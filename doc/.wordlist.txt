@@ -9,6 +9,7 @@ allocator
 AMD
 Ansible
 Ansible's
+anycast
 API
 APIs
 AppArmor
@@ -78,6 +79,7 @@ DNSSEC
 DoS
 DRBD
 DRM
+DSA
 EB
 Ebit
 eBPF
@@ -137,6 +139,7 @@ Incant
 incrementing
 Incus
 Incus'
+IncusOS
 InfiniBand
 InfluxDB
 init
@@ -206,6 +209,7 @@ natively
 NDP
 NetBSD
 netmask
+NetworkManager
 NFS
 NIC
 NIC's
@@ -301,6 +305,7 @@ SMTP
 Snapcraft
 snapshotted
 SNAT
+SNP
 SOA
 Solaris
 SPAs

@@ -34,6 +34,8 @@
 `relay`
 : クライアントに移動元と移動先の両方に接続させデータをクライアント経由で転送するよう指示します。
 
+制限されたプロジェクトでは、`pull`および`push`モードはプロジェクトが接続するサーバーが{config:option}`project-restricted:restricted.migrations.servers`にリストされているときだけ許可されます。
+
 移動先のサーバー上でインスタンスを動かすように設定を調整する必要がある場合、（`--config`, `--device`, `--storage`, `--target-project` を使用して）設定を直接指定するか、（`--no-profiles` か `--profile` を使って）プロファイルを経由して指定できます。すべての利用可能なフラグについては [`incus move --help`](incus_move.md)  を参照してください。
 
 (live-migration)=

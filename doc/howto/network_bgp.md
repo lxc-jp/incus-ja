@@ -75,6 +75,11 @@ incus network set incusbr0 bgp.communities=65000:100,65000:200
 - インスタンスのNICに静的な`ipv4.address`か`ipv6.address`が設定されている場合は、インスタンスが起動したらすぐにそのアドレスが広告されます。
 - それ以外の場合、インスタンスの起動後少ししてからカーネルのネイバーテーブル内でNICのMACアドレスに紐づけられた動的に割り当てられた（DHCPv4、DHCPv6、SLAAC）アドレスをルックアップします。インスタンスのアドレスが見えるようにするために、インスタンスは起動後すぐに何らかのネットワークトラフィックを生成する必要があります。
 
+```{important}
+ブリッジ上の任意のアドレスを自由に使えるインスタンスは別のインスタンスに属していて広告されていネットワークのサブネットのアドレスを主張できます。
+信頼しないインスタンスのNICでは`security.ipv4_filtering`と`security.ipv6_filtering`を有効にしてください。
+```
+
 ```bash
 incus network set incusbr0 bgp.ipv4.instances=true
 incus network set incusbr0 bgp.ipv6.instances=true

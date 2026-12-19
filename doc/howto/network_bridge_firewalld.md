@@ -51,7 +51,17 @@ Incus のファイアウォールルールをどのように無効化し、 `fir
 たとえば:
 
     sudo firewall-cmd --zone=trusted --change-interface=incusbr0 --permanent
-    sudo firewall-cmd --reload
+   sudo firewall-cmd --reload
+ 
+```{note}
+NetworkManagerを使っているシステムでは、`firewalld`はゾーンをブリッジのNetworkManagerの接続プロファイル内に保管します。
+NetworkManagerはブリッジの起動のたびにプロファイルを適用し、Incusが設定したブリッジの設定の一部を上書きします。その結果インスタンスがネットワークに接続できない状態になってしまうかもしれません。
+
+これを避けるために、上記のコマンドを実行する前に、NetworkManagerがブリッジを無視するようにします：
+
+    printf '[keyfile]\nunmanaged-devices=interface-name:incusbr0\n' | sudo tee /etc/NetworkManager/conf.d/99-incus.conf
+    sudo systemctl reload NetworkManager
+```
 
 ```{warning}
 <!-- Include start warning -->

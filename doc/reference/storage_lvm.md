@@ -56,6 +56,28 @@ Thin provisioning はクラスタ LVM とは互換性がないので、ディス
 
 稼働中のインスタンスのボリューム（インスタンスのrootディスク、VMの設定ボリューム、従属するカスタムボリューム）はインスタンスを実行しているクラスターメンバーにより排他的にロックされます。インスタンスが停止または移動されるまで他のメンバーはそれらのインスタンスをアクティベートできません。このため、クラスターヒーリングでは到達できないメンバー上で稼働を続けているインスタンスを起動することもできません。スナップショット、イメージ、ISOボリュームと他のカスタムボリュームは共有モードでアクティベートされます。共有ストレージへのアクセスを失ったメンバーに対する保護は`sanlock`ウォッチドッグ（`wdmd`）に依存します。
 
+### ロックデーモンの更新
+
+ストレージプールを使用中のクラスターメンバーでは、`lvmlockd`、`sanlock`、`wdmd`は停止あるいは再起動してはいけません。
+これらのデーモンは共有されたボリュームグループが使用中の間はリクエストを無視し、それらの`systemd`のユニットは失敗の状態のままとなり、LVMに`lvmlockd`がいなくなったと信じ込ませることができます。
+その時点から、そのメンバーは再起動するまで、メンバー上でボリュームは作成、アクティベート、デアクティベートができません。
+
+パッケージのアップデートの際にはサービスが自身で再起動を決して行わないように注意し、退避したクラスターメンバーの計画的な再起動の一部としてのみ更新を行うようにしてください（{ref}`cluster-evacuate`を参照）。
+
+DebianとUbuntuでは、これは2つの変更を行います：
+
+- `lvm2-lockd`パッケージは`lvmlockd.service`と`lvmlocks.service`を更新されるたびに再起動します。
+  `lvm2`、`lvm2-lockd`、`sanlock`パッケージをホールドする（`apt-mark hold`）か、`lvmlockd.service`、`lvmlocks.service`、`sanlock.service`、`wdmd.service`の`stop`と`restart`アクションについて`101`で終了するようなスクリプトを`/usr/sbin/policy-rc.d`にデプロイします。
+- `needrestart`はライブラリの更新後にサービスを再起動し、Ubuntu 24.04以降ではunattendedアップデートの場合でも自動でそうします。
+  `/etc/needrestart/conf.d/lvmcluster.conf`などのファイルでサービスを除外してください：
+
+  ```
+  $nrconf{override_rc}{qr(^lvmlockd\.service$)} = 0;
+  $nrconf{override_rc}{qr(^lvmlocks\.service$)} = 0;
+  $nrconf{override_rc}{qr(^sanlock\.service$)} = 0;
+  $nrconf{override_rc}{qr(^wdmd\.service$)} = 0;
+  ```
+
 ```{warning}
 `lvmcluster`には以下の制限があります：
 
