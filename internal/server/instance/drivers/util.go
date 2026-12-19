@@ -14,6 +14,7 @@ import (
 	"time"
 
 	yaml "go.yaml.in/yaml/v4"
+	"golang.org/x/sys/unix"
 
 	internalInstance "github.com/lxc/incus/v7/internal/instance"
 	"github.com/lxc/incus/v7/internal/linux"
@@ -130,14 +131,59 @@ func qemuEscapeCmdline(value string) string {
 	return strings.ReplaceAll(value, ",", ",,")
 }
 
+// qemuMemoryBlockSize is the size hotplugged memory is rounded up to.
+const qemuMemoryBlockSize = 128 * 1024 * 1024 // 128MiB
+
 // roundUpToBlockSize returns the smallest multiple of blockSize greater than or equal to the input value.
 func roundUpToBlockSize(value int64, blockSize int64) int64 {
 	return ((value + blockSize - 1) / blockSize) * blockSize
 }
 
+// fileDataSize returns the number of bytes in the data regions of a regular file, leaving its holes out.
+func fileDataSize(path string) (int64, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return -1, err
+	}
+
+	if !fi.Mode().IsRegular() {
+		return -1, fmt.Errorf("%q is not a regular file", path)
+	}
+
+	var total int64
+	var offset int64
+	for offset < fi.Size() {
+		data, err := unix.Seek(int(f.Fd()), offset, unix.SEEK_DATA)
+		if errors.Is(err, unix.ENXIO) {
+			break
+		}
+
+		// Count the rest of the file as data when holes can't be told apart.
+		if err != nil {
+			return total + fi.Size() - offset, nil
+		}
+
+		hole, err := unix.Seek(int(f.Fd()), data, unix.SEEK_HOLE)
+		if err != nil {
+			return total + fi.Size() - data, nil
+		}
+
+		total += hole - data
+		offset = hole
+	}
+
+	return total, nil
+}
+
 // memoryConfigSectionToMap converts a memory object of type cfg.Section to type map[string]any.
 func memoryConfigSectionToMap(section *cfg.Section) map[string]any {
-	const blockSize = 128 * 1024 * 1024 // 128MiB
 	obj := map[string]any{}
 	hostNodes := []int{}
 
@@ -156,7 +202,7 @@ func memoryConfigSectionToMap(section *cfg.Section) map[string]any {
 				continue
 			}
 
-			obj["size"] = roundUpToBlockSize(int64(memSizeMB)*1024*1024, blockSize)
+			obj["size"] = roundUpToBlockSize(int64(memSizeMB)*1024*1024, qemuMemoryBlockSize)
 		} else if key == "merge" || key == "dump" || key == "prealloc" || key == "share" || key == "reserve" {
 			val := false
 			if value == "on" {
@@ -398,6 +444,11 @@ func derivedBlockNodeName(nodeName string, suffix string) string {
 // ephemeralSnapshotName returns the node name of the temporary snapshot of a disk.
 func ephemeralSnapshotName(nodeName string) string {
 	return derivedBlockNodeName(nodeName, "snap")
+}
+
+// ephemeralSnapshotFileName returns the node name of the file behind a temporary snapshot.
+func ephemeralSnapshotFileName(snapshotNode string) string {
+	return snapshotNode + "-file"
 }
 
 // migrationNBDTarget returns the node name of the NBD client used to migrate a disk.

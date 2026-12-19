@@ -64,14 +64,14 @@ test_container_devices_nic_bridged() {
     incus config device remove "${ctName}" eth1
     incus config device remove "${ctName}" eth0
 
-    # Test device name validation (use vlan=1 to avoid trigger instance DNS name conflict detection).
-    incus config device add "${ctName}" loop4 nic network=${brName} vlan=1
+    # Test device name validation (use vlan=2 to avoid trigger instance DNS name conflict detection).
+    incus config device add "${ctName}" loop4 nic network=${brName} vlan=2
     incus config device remove "${ctName}" loop4
-    incus config device add "${ctName}" loop6 nic network=${brName} vlan=1
+    incus config device add "${ctName}" loop6 nic network=${brName} vlan=2
     incus config device remove "${ctName}" loop6
-    ! incus config device add "${ctName}" .invalid nic network=${brName} vlan=1 || false
-    ! incus config device add "${ctName}" ./invalid nic network=${brName} vlan=1 || false
-    ! incus config device add "${ctName}" ../invalid nic network=${brName} vlan=1 || false
+    ! incus config device add "${ctName}" .invalid nic network=${brName} vlan=2 || false
+    ! incus config device add "${ctName}" ./invalid nic network=${brName} vlan=2 || false
+    ! incus config device add "${ctName}" ../invalid nic network=${brName} vlan=2 || false
 
     # Start instance.
     incus start "${ctName}"
@@ -746,7 +746,8 @@ test_container_devices_nic_bridged() {
     # Test container without extra network configuration can be restored from backup.
     incus init testimage foo -p "${ctName}"
     incus export foo foo.tar.gz
-    incus import foo.tar.gz foo2
+    ! incus import foo.tar.gz foo2 || false
+    incus import foo.tar.gz foo2 --copy
     rm foo.tar.gz
     incus profile assign foo2 "${ctName}"
 

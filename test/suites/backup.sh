@@ -423,7 +423,15 @@ test_backup_import_with_project() {
     incus delete --force c2
 
     incus import "${INCUS_DIR}/c2.tar.gz"
-    incus import "${INCUS_DIR}/c2.tar.gz" c3 -c user.foo= -c user.bar=baz -d root,user.foo= -d root,user.bar=baz
+
+    # A second import needs a new identity.
+    ! incus import "${INCUS_DIR}/c2.tar.gz" c3 || false
+    ! incus import "${INCUS_DIR}/c2.tar.gz" c3 --copy -c volatile.uuid= || false
+    incus import "${INCUS_DIR}/c2.tar.gz" c3 --copy -c user.foo= -c user.bar=baz -d root,user.foo= -d root,user.bar=baz
+    [ "$(incus config get c3 volatile.uuid)" != "$(incus config get c2 volatile.uuid)" ]
+    [ "$(incus config get c3 volatile.cloud-init.instance-id)" != "$(incus config get c2 volatile.cloud-init.instance-id)" ]
+    [ "$(incus config get c3 volatile.apply_template)" = "copy" ]
+    [ "$(incus query "/1.0/instances/c3/snapshots/snap0?project=${project}" | jq -r '.config["volatile.uuid"]')" = "$(incus config get c3 volatile.uuid)" ]
     incus info c2 | grep snap0
     incus info c3 | grep snap0
 
@@ -452,8 +460,8 @@ test_backup_import_with_project() {
 
     if [ "$#" -ne 0 ]; then
         # Import into different project (before deleting earlier import).
-        incus import "${INCUS_DIR}/c2.tar.gz" --project "$project-b"
-        incus import "${INCUS_DIR}/c2.tar.gz" --project "$project-b" c3
+        incus import "${INCUS_DIR}/c2.tar.gz" --project "$project-b" --copy
+        incus import "${INCUS_DIR}/c2.tar.gz" --project "$project-b" c3 --copy
         incus info c2 --project "$project-b" | grep snap0
         incus info c3 --project "$project-b" | grep snap0
         incus start c2 --project "$project-b"
@@ -476,7 +484,7 @@ test_backup_import_with_project() {
 
     if [ "$incus_backend" = "btrfs" ] || [ "$incus_backend" = "zfs" ]; then
         incus import "${INCUS_DIR}/c2-optimized.tar.gz"
-        incus import "${INCUS_DIR}/c2-optimized.tar.gz" c3
+        incus import "${INCUS_DIR}/c2-optimized.tar.gz" c3 --copy
         incus info c2 | grep snap0
         incus info c3 | grep snap0
         incus start c2
@@ -872,6 +880,11 @@ test_backup_volume_export_with_project() {
     incus storage volume delete "${custom_vol_pool}" testvol3
     ! incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/missing.tar.gz" testvol3 || false
 
+    # A file that isn't a backup is refused.
+    head -c 1M /dev/zero > "${INCUS_DIR}/notbackup.iso"
+    incus storage volume import-url "${custom_vol_pool}" "http://127.0.0.1:${port}/notbackup.iso" testvol3 2>&1 | grep -F "isn't a volume backup"
+    rm "${INCUS_DIR}/notbackup.iso"
+
     if [ "${project}" != "default" ]; then
         # Downloads are bounded by the project's disk budget.
         disk_usage="$(incus query "/1.0/projects/${project}-b/state" | jq -r .resources.disk.usage)"
@@ -1040,8 +1053,8 @@ test_backup_volume_expiry() {
 
     # Create storage volume backups using the API directly.
     # The first one is created with an expiry date, the second one never expires.
-    incus query -X POST -d '{\"expires_at\":\"2023-07-17T00:00:00Z\"}' /1.0/storage-pools/"${poolName}"/volumes/custom/vol1/backups
-    incus query -X POST -d '{}' /1.0/storage-pools/"${poolName}"/volumes/custom/vol1/backups
+    incus query -X POST --wait -d '{\"expires_at\":\"2023-07-17T00:00:00Z\"}' /1.0/storage-pools/"${poolName}"/volumes/custom/vol1/backups
+    incus query -X POST --wait -d '{}' /1.0/storage-pools/"${poolName}"/volumes/custom/vol1/backups
 
     # Check that both backups are listed.
     [ "$(incus query /1.0/storage-pools/"${poolName}"/volumes/custom/vol1/backups | jq '.[]' | wc -l)" -eq 2 ]

@@ -13,6 +13,7 @@ import (
 	"github.com/lxc/incus/v7/internal/linux"
 	"github.com/lxc/incus/v7/internal/server/instance/drivers/qemudefault"
 	"github.com/lxc/incus/v7/internal/server/instance/drivers/qmp"
+	"github.com/lxc/incus/v7/shared/osarch"
 	"github.com/lxc/incus/v7/shared/util"
 )
 
@@ -43,9 +44,15 @@ type qemuBootState struct {
 
 	// PCIVacated holds the PCIe ports of the devices unplugged since boot.
 	PCIVacated []int `json:"pci_vacated,omitempty"`
+
+	// SCSIIDs holds the SCSI id of each virtio-scsi disk.
+	SCSIIDs map[string]int `json:"scsi_ids,omitempty"`
 }
 
 var qemuBootStateVersion = 1
+
+// qemuBootStateMaxCPUs is the highest value accepted for each level of a boot state CPU topology.
+const qemuBootStateMaxCPUs = 4096
 
 func (bs *qemuBootState) getSCSIQueues() int {
 	if bs.Version < 1 {
@@ -90,6 +97,25 @@ func (d *qemu) getBootState() (*qemuBootState, error) {
 		return nil, errors.New("Received VM state is newer than what this server supports")
 	}
 
+	// Refuse values that no start records and that the QEMU configuration can't be generated from.
+	if bs.IOThreads < 0 || bs.CPUCount < 0 || bs.MaxCPUs < 0 {
+		return nil, errors.New("Invalid CPU or I/O thread count in the boot state")
+	}
+
+	if bs.CPUTopology != nil {
+		// The upper bound keeps the vCPU count from wrapping around.
+		for _, value := range []int{bs.CPUTopology.Sockets, bs.CPUTopology.Cores, bs.CPUTopology.Threads} {
+			if value <= 0 || value > qemuBootStateMaxCPUs {
+				return nil, errors.New("Invalid CPU topology in the boot state")
+			}
+		}
+
+		// Pins are always recorded along with their NUMA nodes.
+		if bs.CPUTopology.VCPUs != nil && len(bs.CPUTopology.Nodes) == 0 {
+			return nil, errors.New("Invalid CPU pinning in the boot state")
+		}
+	}
+
 	return &bs, nil
 }
 
@@ -105,28 +131,49 @@ func (d *qemu) checkBootStateLimits(bs *qemuBootState) error {
 	}
 
 	if bs.CPUType != "" {
+		// Track the last mention of each flag.
+		flags := map[string]string{}
 		for _, token := range strings.Split(bs.CPUType, ",") {
 			if !qemuCPUTokenRegex.MatchString(token) {
 				return fmt.Errorf("Invalid CPU type %q in the boot state", bs.CPUType)
 			}
+
+			name, _, _ := strings.Cut(strings.TrimLeft(token, "+-"), "=")
+			flags[name] = token
+		}
+
+		// Nested virtualization must be left turned off the way cpuType does it.
+		if d.architecture == osarch.ARCH_64BIT_INTEL_X86 && util.IsFalse(d.expandedConfig["security.nesting"]) && (flags["svm"] != "-svm" || flags["vmx"] != "-vmx") {
+			return fmt.Errorf("Boot state CPU type %q doesn't turn off nested virtualization", bs.CPUType)
 		}
 	}
 
+	topology, err := d.cpuTopology()
+	if err != nil {
+		return err
+	}
+
+	cpuLimit := topology.Sockets * topology.Cores * topology.Threads
+	cpuCount := cpuLimit
+	cpuHotplug := d.architectureSupportsCPUHotplug()
+
 	if bs.CPUTopology != nil {
-		topology, err := d.cpuTopology()
-		if err != nil {
-			return err
+		// Pins are host specific, they can only be used once start has re-computed them from the configuration.
+		if bs.CPUTopology.VCPUs != nil && (bs.CPUTopology.Explicit || topology.VCPUs == nil) {
+			return errors.New("Boot state CPU pinning doesn't match the configuration")
 		}
 
-		limit := topology.Sockets * topology.Cores * topology.Threads
-		count := bs.CPUTopology.Sockets * bs.CPUTopology.Cores * bs.CPUTopology.Threads
-		if bs.CPUCount > 0 {
-			count = bs.CPUCount
-		}
+		cpuCount = bs.CPUTopology.Sockets * bs.CPUTopology.Cores * bs.CPUTopology.Threads
+		cpuHotplug = cpuHotplug && !bs.CPUTopology.Explicit && bs.CPUTopology.VCPUs == nil
+	}
 
-		if count != limit {
-			return fmt.Errorf("Boot state CPU count %d doesn't match the limit of %d", count, limit)
-		}
+	// The recorded vCPU count only replaces the topology where the vCPUs get hotplugged.
+	if cpuHotplug && bs.CPUCount > 0 {
+		cpuCount = bs.CPUCount
+	}
+
+	if cpuCount != cpuLimit {
+		return fmt.Errorf("Boot state CPU count %d doesn't match the limit of %d", cpuCount, cpuLimit)
 	}
 
 	if bs.MemoryTopology != nil {
@@ -140,13 +187,26 @@ func (d *qemu) checkBootStateLimits(bs *qemuBootState) error {
 			return err
 		}
 
+		topology, err := d.cpuTopology()
+		if err != nil {
+			return err
+		}
+
+		// Hotplugged memory is rounded up to whole blocks per NUMA node.
+		blockSize := int64(qemuMemoryBlockSize * max(1, len(topology.Nodes)))
+
 		total := bs.MemoryTopology.Base
 		for _, extra := range bs.MemoryTopology.Extra {
-			if extra <= 0 {
+			if extra <= 0 || extra%blockSize != 0 {
 				return errors.New("Invalid hotplugged memory size in the boot state")
 			}
 
 			total += extra
+
+			// Positive sizes only add up to a negative one by wrapping around.
+			if total < 0 {
+				return errors.New("Invalid hotplugged memory size in the boot state")
+			}
 		}
 
 		if bs.MemoryTopology.Base <= 0 || total > limit {
@@ -189,8 +249,8 @@ func (d *qemu) saveBootState(bs qemuBootState) error {
 	return d.VolatileSet(volatileSet)
 }
 
-// savePCIPorts records how the PCIe ports differ from what a regular start sets up.
-func (d *qemu) savePCIPorts(monitor *qmp.Monitor) error {
+// saveDeviceAddresses records where the devices sit so that a stateful restore can put them back.
+func (d *qemu) saveDeviceAddresses(monitor *qmp.Monitor) error {
 	if d.localConfig["volatile.vm.boot_state"] == "" {
 		return nil
 	}
@@ -200,9 +260,52 @@ func (d *qemu) savePCIPorts(monitor *qmp.Monitor) error {
 		return err
 	}
 
-	devices, err := monitor.QueryPCI()
+	pciChanged, err := d.updatePCIPorts(monitor, bs)
 	if err != nil {
 		return err
+	}
+
+	scsiChanged, err := d.updateSCSIIDs(monitor, bs)
+	if err != nil {
+		return err
+	}
+
+	if !pciChanged && !scsiChanged {
+		return nil
+	}
+
+	return d.saveBootState(*bs)
+}
+
+// updateSCSIIDs sets the SCSI ids in the boot state, as hotplugged disks take the lowest free one.
+func (d *qemu) updateSCSIIDs(monitor *qmp.Monitor, bs *qemuBootState) (bool, error) {
+	ids, err := monitor.GetSCSIIDs("qemu_scsi.0")
+	if err != nil {
+		return false, err
+	}
+
+	scsiIDs := map[string]int{}
+	for deviceID, id := range ids {
+		name, ok := strings.CutPrefix(deviceID, qemuDeviceIDPrefix)
+		if ok {
+			scsiIDs[linux.PathNameDecode(name)] = id
+		}
+	}
+
+	if maps.Equal(scsiIDs, bs.SCSIIDs) {
+		return false, nil
+	}
+
+	bs.SCSIIDs = scsiIDs
+
+	return true, nil
+}
+
+// updatePCIPorts sets how the PCIe ports differ from what a regular start sets up in the boot state.
+func (d *qemu) updatePCIPorts(monitor *qmp.Monitor, bs *qemuBootState) (bool, error) {
+	devices, err := monitor.QueryPCI()
+	if err != nil {
+		return false, err
 	}
 
 	// Get the devices sitting on each port.
@@ -309,11 +412,11 @@ func (d *qemu) savePCIPorts(monitor *qmp.Monitor) error {
 	}
 
 	if slices.Equal(vacated, bs.PCIVacated) && maps.EqualFunc(hotplug, bs.PCIHotplug, slices.Equal[[]int]) {
-		return nil
+		return false, nil
 	}
 
 	bs.PCIHotplug = hotplug
 	bs.PCIVacated = vacated
 
-	return d.saveBootState(*bs)
+	return true, nil
 }

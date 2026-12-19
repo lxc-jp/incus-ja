@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os/exec"
 	"slices"
@@ -27,10 +28,13 @@ const (
 	nftablesContentTemplate = "nftablesContent"
 )
 
-// nftablesChainSeparator The "." character is specifically chosen here so as to prevent the ability for collisions
-// between project prefix (which is empty if project is default) and device name combinations that both are allowed
-// to contain underscores (where as instance name is not).
+// nftablesChainSeparator The "." character is specifically chosen here as instance names cannot contain it.
+// Collisions between project prefix (which is empty if project is default) and device name combinations, that both
+// are allowed to contain it, are prevented by project.InstanceDevice.
 const nftablesChainSeparator = "."
+
+// nftablesNetACLChains are the network chains used by ACL rules, in the order they can be removed.
+var nftablesNetACLChains = []string{"aclin", "aclout", "aclfwd", "acl"}
 
 // Nftables is an implementation of Incus firewall using nftables.
 type Nftables struct{}
@@ -62,7 +66,7 @@ func (d Nftables) Compat() (bool, error) {
 	}
 
 	// Check whether in use by parsing ruleset and looking for existing rules.
-	ruleset, err := d.nftParseRuleset()
+	ruleset, err := d.nftParseList("ruleset")
 	if err != nil {
 		return false, fmt.Errorf("Failed parsing nftables existing ruleset: %w", err)
 	}
@@ -85,10 +89,10 @@ type nftGenericItem struct {
 	Name     string `json:"name"`   // Name of item (for tables and chains).
 }
 
-// nftParseRuleset parses the ruleset and returns the generic parts as a slice of items.
-func (d Nftables) nftParseRuleset() ([]nftGenericItem, error) {
+// nftParseList parses the listing of an object (ruleset or chains) into generic items.
+func (d Nftables) nftParseList(object string) ([]nftGenericItem, error) {
 	// Dump ruleset as JSON. Use -nn flags to avoid doing DNS lookups of IPs mentioned in any rules.
-	cmd := exec.Command("nft", "--terse", "--json", "-nn", "list", "ruleset")
+	cmd := exec.Command("nft", "--terse", "--json", "-nn", "list", object)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -164,7 +168,20 @@ func (d Nftables) networkSetupForwardingPolicy(networkName string, ip4Allow *boo
 		tplFields["ip6Action"] = ip6Action
 	}
 
-	err := d.applyNftConfig(nftablesNetForwardingPolicy, tplFields)
+	// Replace any existing chain in the same transaction so the network is never left without its policy.
+	existingChains, err := d.findChains([]string{"inet", "ip", "ip6"}, networkName, "fwd")
+	if err != nil {
+		return err
+	}
+
+	preamble := []string{}
+	for _, chain := range existingChains {
+		preamble = append(preamble, fmt.Sprintf("flush chain %s %s %s", chain.Family, nftablesNamespace, chain.Name), fmt.Sprintf("delete chain %s %s %s", chain.Family, nftablesNamespace, chain.Name))
+	}
+
+	tplFields["preamble"] = preamble
+
+	err = d.applyNftConfig(nftablesNetForwardingPolicy, tplFields)
 	if err != nil {
 		return fmt.Errorf("Failed adding forwarding policy rules for network %q (%s): %w", networkName, tplFields["family"], err)
 	}
@@ -263,6 +280,12 @@ func (d Nftables) NetworkSetup(networkName string, opts Opts) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		// Remove the ACL chains that NetworkClear kept in place.
+		err := d.removeChains([]string{"inet"}, networkName, nftablesNetACLChains...)
+		if err != nil {
+			return fmt.Errorf("Failed clearing ACL rules for network %q: %w", networkName, err)
+		}
 	}
 
 	// Add the network to the managed bridges set, traffic between those isn't NAT-ed.
@@ -313,19 +336,30 @@ func (d Nftables) NetworkSetup(networkName string, opts Opts) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		// Remove the forwarding policy chain that NetworkClear kept in place.
+		err := d.removeChains([]string{"inet", "ip", "ip6"}, networkName, "fwd")
+		if err != nil {
+			return fmt.Errorf("Failed clearing forwarding policy rules for network %q: %w", networkName, err)
+		}
 	}
 
 	return nil
 }
 
 // NetworkClear removes the Incus network related chains and address sets.
-// The delete and ipeVersions arguments have no effect for nftables driver.
-func (d Nftables) NetworkClear(networkName string, _ bool, _ []uint) error {
+// The ipVersions argument has no effect for nftables driver.
+func (d Nftables) NetworkClear(networkName string, remove bool, _ []uint) error {
 	removeChains := []string{
-		"fwd", "pstrt", "in", "out", // Chains used for network operation rules.
-		"aclin", "aclout", "aclfwd", "acl", // Chains used by ACL rules.
+		"pstrt", "in", "out", // Chains used for network operation rules.
 		"fwdprert", "fwdout", "fwdpstrt", // Chains used by Address Forward rules.
 		"egress", // Chains added for limits.priority option
+	}
+
+	// Only remove the chains restricting traffic when asked to, NetworkSetup otherwise replaces them in place.
+	if remove {
+		removeChains = append(removeChains, "fwd")
+		removeChains = append(removeChains, nftablesNetACLChains...)
 	}
 
 	// Remove chains created by network rules.
@@ -348,7 +382,7 @@ func (d Nftables) NetworkClear(networkName string, _ bool, _ []uint) error {
 
 // instanceDeviceLabel returns the unique label used for instance device chains.
 func (d Nftables) instanceDeviceLabel(projectName, instanceName, deviceName string) string {
-	return fmt.Sprintf("%s%s%s", project.Instance(projectName, instanceName), nftablesChainSeparator, deviceName)
+	return project.InstanceDevice(projectName, instanceName, deviceName)
 }
 
 // InstanceSetupBridgeFilter sets up the filter rules to apply bridged device IP filtering.
@@ -416,7 +450,9 @@ func (d Nftables) InstanceSetupBridgeFilter(projectName string, instanceName str
 		}
 
 		ipv6NetsList = append(ipv6NetsList, ipv6Net.String())
-		ipv6NetsPrefixList = append(ipv6NetsPrefixList, fmt.Sprintf("@nh,384,%d != 0x%s", ones, prefix))
+
+		// Match the NDP target from the ICMPv6 header as extension headers may precede it.
+		ipv6NetsPrefixList = append(ipv6NetsPrefixList, fmt.Sprintf("@th,64,%d != 0x%s", ones, prefix))
 	}
 
 	tplFields["ipv4NetsList"] = strings.Join(ipv4Nets, ", ")
@@ -463,10 +499,10 @@ func (d Nftables) InstanceSetupBridgeFilter(projectName string, instanceName str
 		return fmt.Errorf("Failed adding bridge filter rules for instance device %q (%s): %w", deviceLabel, tplFields["family"], err)
 	}
 
-	// The bridge hooks run after the frame has been recorded against this port, so the source MAC
-	// also has to be filtered at the device's ingress.
+	// The bridge hooks run after the frame has been recorded against this port and don't run at all for
+	// Open vSwitch ports, so the source addresses also have to be filtered at the device's ingress.
 	if tplFields["macFiltering"] != nil {
-		err = d.instanceSetupSrcMACFilter(deviceLabel, hostName, hwAddr)
+		err = d.instanceSetupSrcMACFilter(deviceLabel, tplFields)
 		if err != nil {
 			return err
 		}
@@ -480,16 +516,10 @@ func (d Nftables) InstanceSetupBridgeFilter(projectName string, instanceName str
 	return nil
 }
 
-// instanceSetupSrcMACFilter installs the device ingress chain dropping spoofed source MACs.
-func (d Nftables) instanceSetupSrcMACFilter(deviceLabel string, hostName string, hwAddr string) error {
-	tplFields := map[string]any{
-		"namespace":      nftablesNamespace,
-		"chainSeparator": nftablesChainSeparator,
-		"family":         "netdev",
-		"deviceLabel":    deviceLabel,
-		"hostName":       hostName,
-		"hwAddr":         hwAddr,
-	}
+// instanceSetupSrcMACFilter installs the device ingress chain dropping spoofed source addresses.
+func (d Nftables) instanceSetupSrcMACFilter(deviceLabel string, bridgeFields map[string]any) error {
+	tplFields := maps.Clone(bridgeFields)
+	tplFields["family"] = "netdev"
 
 	// Replace any existing chain in the same transaction so a failure leaves it untouched.
 	existingChains, err := d.findChains([]string{"netdev"}, deviceLabel, "srcmac")
@@ -506,7 +536,7 @@ func (d Nftables) instanceSetupSrcMACFilter(deviceLabel string, hostName string,
 
 	err = d.applyNftConfig(nftablesInstanceSrcMACFilter, tplFields)
 	if err != nil {
-		return fmt.Errorf("Failed adding source MAC filter for instance device %q: %w", deviceLabel, err)
+		return fmt.Errorf("Failed adding source address filter for instance device %q: %w", deviceLabel, err)
 	}
 
 	return nil
@@ -947,7 +977,8 @@ func (d Nftables) applyNftConfig(tpl *template.Template, tplFields map[string]an
 // findChains returns the specified chains that exist in the specified families, in the order they were requested.
 // If not empty, chain suffix is appended to each chain name, separated with "_".
 func (d Nftables) findChains(families []string, chainSuffix string, chains ...string) ([]nftGenericItem, error) {
-	ruleset, err := d.nftParseRuleset()
+	// Only list the chains as dumping every rule is slow.
+	ruleset, err := d.nftParseList("chains")
 	if err != nil {
 		return nil, err
 	}
@@ -1153,10 +1184,10 @@ func (d Nftables) buildRemainingRuleParts(rule *ACLRule, ipVersion uint) (string
 
 		if rule.ICMPType != "" {
 			args = append(args, protoName, "type", rule.ICMPType)
+		}
 
-			if rule.ICMPCode != "" {
-				args = append(args, protoName, "code", rule.ICMPCode)
-			}
+		if rule.ICMPCode != "" {
+			args = append(args, protoName, "code", rule.ICMPCode)
 		}
 	}
 
@@ -1240,23 +1271,22 @@ func (d Nftables) aclRuleCriteriaToRules(networkName string, ipVersion uint, rul
 		if len(ruleFragments) > 0 {
 			// Combine each existing fragment with each destination fragment.
 			var combined [][]string
-			contains := func(fragMap [][]string, item []string) bool {
-				for _, s := range fragMap {
-					if strings.Join(s, " ") == strings.Join(item, " ") {
-						return true
-					}
-				}
-
-				return false
-			}
+			seen := make(map[string]struct{})
 
 			for _, frag := range ruleFragments {
 				for _, df := range matchFragments {
 					newRule := append(slices.Clone(frag), df)
 
-					if !contains(combined, newRule) {
-						combined = append(combined, newRule)
+					// Skip duplicates (same subject listed more than once).
+					key := strings.Join(newRule, " ")
+
+					_, found := seen[key]
+					if found {
+						continue
 					}
+
+					seen[key] = struct{}{}
+					combined = append(combined, newRule)
 				}
 			}
 

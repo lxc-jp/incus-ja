@@ -383,6 +383,11 @@ func (d *nicP2P) Update(oldDevices deviceConfig.Devices, isRunning bool) error {
 
 // Stop is run when the device is removed from the instance.
 func (d *nicP2P) Stop() (*deviceConfig.RunConfig, error) {
+	// Ignore detached NICs.
+	if !util.IsTrueOrEmpty(d.config["attached"]) {
+		return &deviceConfig.RunConfig{}, nil
+	}
+
 	// Populate device config with volatile fields (hwaddr and host_name) if needed.
 	networkVethFillFromVolatile(d.config, d.volatileGet())
 
@@ -396,6 +401,13 @@ func (d *nicP2P) Stop() (*deviceConfig.RunConfig, error) {
 	}
 
 	return &runConf, nil
+}
+
+// Remove is run when the device is removed from the instance or the instance is deleted.
+func (d *nicP2P) Remove(cleanupDependencies bool) error {
+	d.removeStaleHostInterface()
+
+	return nil
 }
 
 // postStop is run after the device is removed from the instance.

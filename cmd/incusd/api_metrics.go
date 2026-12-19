@@ -30,14 +30,23 @@ import (
 	"github.com/lxc/incus/v7/shared/logger"
 )
 
+const (
+	metricsCacheDuration        = 8 * time.Second
+	metricsStorageCacheDuration = 30 * time.Second
+)
+
 type metricsCacheEntry struct {
 	metrics *metrics.MetricSet
 	expiry  time.Time
 }
 
 var (
-	metricsCache     map[string]metricsCacheEntry
-	metricsCacheLock sync.Mutex
+	metricsCache               map[string]metricsCacheEntry
+	metricsCacheInternal       metricsCacheEntry
+	metricsCacheStorage        metricsCacheEntry
+	metricsCacheProjects       []string
+	metricsCacheProjectsExpiry time.Time
+	metricsCacheLock           sync.Mutex
 )
 
 var metricsCmd = APIEndpoint{
@@ -107,14 +116,41 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 	// Wait until daemon is fully started.
 	<-d.waitReady.Done()
 
-	// Prepare response.
-	metricSet := metrics.NewMetricSet(nil)
+	// If everything is cached, return immediately.
+	metricSet := metricsFromCache(projectName)
+	if metricSet != nil {
+		return getFilteredMetrics(s, r, compress, metricSet)
+	}
+
+	// Acquire update lock.
+	lockCtx, lockCtxCancel := context.WithTimeout(r.Context(), metricsCacheDuration)
+	defer lockCtxCancel()
+
+	unlock, err := locking.Lock(lockCtx, "metricsGet")
+	if err != nil {
+		return response.SmartError(api.StatusErrorf(http.StatusLocked, "Metrics are currently being built by another request: %s", err))
+	}
+
+	defer unlock()
+
+	// Check if the cache was filled in by another request while waiting for the lock.
+	metricSet = metricsFromCache(projectName)
+	if metricSet != nil {
+		return getFilteredMetrics(s, r, compress, metricSet)
+	}
+
+	// Check what needs to be refreshed.
+	metricsCacheLock.Lock()
+	intMetrics := metricsCacheInternal.metrics
+	refreshInternal := metricsCacheInternal.expiry.Before(time.Now())
+	storageMetrics := metricsCacheStorage.metrics
+	refreshStorage := metricsCacheStorage.expiry.Before(time.Now())
+	metricsCacheLock.Unlock()
 
 	var projectNames []string
 	var poolNames []string
-	var intMetrics *metrics.MetricSet
 
-	err := s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
+	err = s.DB.Cluster.Transaction(r.Context(), func(ctx context.Context, tx *db.ClusterTx) error {
 		// Figure out the projects to retrieve.
 		if projectName != "" {
 			// Only existing projects get a cache entry.
@@ -140,15 +176,19 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 		}
 
 		// Get the storage pool names.
-		var err error
+		if refreshStorage {
+			var err error
 
-		poolNames, err = tx.GetCreatedStoragePoolNames(ctx)
-		if err != nil {
-			return fmt.Errorf("Failed loading storage pools: %w", err)
+			poolNames, err = tx.GetCreatedStoragePoolNames(ctx)
+			if err != nil {
+				return fmt.Errorf("Failed loading storage pools: %w", err)
+			}
 		}
 
-		// Add internal metrics.
-		intMetrics = internalMetrics(ctx, s, tx)
+		// Get the internal metrics.
+		if refreshInternal {
+			intMetrics = internalMetrics(ctx, s, tx)
+		}
 
 		return nil
 	})
@@ -156,93 +196,95 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 		return response.SmartError(err)
 	}
 
-	// Add storage pool metrics (outside of the transaction as it loads the pools).
-	for _, poolName := range poolNames {
-		pool, err := storagePools.LoadByName(s, poolName)
-		if err != nil {
-			logger.Warn("Failed loading storage pool", logger.Ctx{"pool": poolName, "err": err})
-			continue
-		}
+	// Get the storage pool metrics (outside of the transaction as it loads the pools).
+	if refreshStorage {
+		storageMetrics = metrics.NewMetricSet(nil)
 
-		res, err := pool.GetResources()
-		if err != nil {
-			logger.Warn("Failed getting storage pool resources", logger.Ctx{"pool": poolName, "err": err})
-			continue
-		}
+		for _, poolName := range poolNames {
+			pool, err := storagePools.LoadByName(s, poolName)
+			if err != nil {
+				logger.Warn("Failed loading storage pool", logger.Ctx{"pool": poolName, "err": err})
+				continue
+			}
 
-		labels := map[string]string{"pool": poolName, "driver": pool.Driver().Info().Name}
-		intMetrics.AddSamples(metrics.StoragePoolUsedBytes, metrics.Sample{Labels: labels, Value: float64(res.Space.Used)})
-		intMetrics.AddSamples(metrics.StoragePoolSizeBytes, metrics.Sample{Labels: labels, Value: float64(res.Space.Total)})
+			res, err := pool.GetResources()
+			if err != nil {
+				logger.Warn("Failed getting storage pool resources", logger.Ctx{"pool": poolName, "err": err})
+				continue
+			}
+
+			labels := map[string]string{"pool": poolName, "driver": pool.Driver().Info().Name}
+			storageMetrics.AddSamples(metrics.StoragePoolUsedBytes, metrics.Sample{Labels: labels, Value: float64(res.Space.Used)})
+			storageMetrics.AddSamples(metrics.StoragePoolSizeBytes, metrics.Sample{Labels: labels, Value: float64(res.Space.Total)})
+		}
 	}
 
 	// Add cluster member metrics.
-	if s.ServerClustered {
+	if refreshInternal && s.ServerClustered {
 		err = clusterMemberMetrics(r.Context(), s, intMetrics)
 		if err != nil {
 			logger.Warn("Failed getting cluster member metrics", logger.Ctx{"err": err})
 		}
 	}
 
-	// invalidProjectFilters returns project filters which are either not in cache or have expired.
-	invalidProjectFilters := func(projectNames []string) []dbCluster.InstanceFilter {
-		metricsCacheLock.Lock()
-		defer metricsCacheLock.Unlock()
-
-		var filters []dbCluster.InstanceFilter
-		for _, p := range projectNames {
-			projectName := p // Local var for filter pointer.
-
-			cache, ok := metricsCache[projectName]
-			if !ok || cache.expiry.Before(time.Now()) {
-				// If missing or expired, record it.
-				filters = append(filters, dbCluster.InstanceFilter{
-					Project: &projectName,
-					Node:    &s.ServerName,
-				})
-
-				continue
-			}
-
-			// If present and valid, merge the existing data.
-			metricSet.Merge(cache.metrics)
+	// If on IncusOS, include the host metrics from node-exporter and the metrics of IncusOS itself.
+	if refreshInternal && s.OS.IncusOS != nil {
+		nodeMetrics := fetchRawMetrics(r.Context(), "tcp", "127.0.0.1:9100", "/metrics")
+		if nodeMetrics != nil {
+			intMetrics.AddRaw(nodeMetrics)
 		}
 
-		return filters
+		osMetrics := fetchRawMetrics(r.Context(), "unix", "/run/incus-os/unix.socket", "/1.0/metrics")
+		if osMetrics != nil {
+			intMetrics.AddRaw(osMetrics)
+		}
 	}
 
-	// Review the cache for invalid projects.
-	projectsToFetch := invalidProjectFilters(projectNames)
-
-	// If all valid, return immediately.
-	if len(projectsToFetch) == 0 {
-		// Merge in the internal metrics.
-		metricSet.Merge(intMetrics)
-
-		return getFilteredMetrics(s, r, compress, metricSet)
-	}
-
-	cacheDuration := time.Duration(8) * time.Second
-
-	// Acquire update lock.
-	lockCtx, lockCtxCancel := context.WithTimeout(r.Context(), cacheDuration)
-	defer lockCtxCancel()
-
-	unlock, err := locking.Lock(lockCtx, "metricsGet")
-	if err != nil {
-		return response.SmartError(api.StatusErrorf(http.StatusLocked, "Metrics are currently being built by another request: %s", err))
-	}
-
-	defer unlock()
-
-	// Setup a new response.
+	// Setup the response.
 	metricSet = metrics.NewMetricSet(nil)
-
-	// Merge in the internal metrics.
 	metricSet.Merge(intMetrics)
+	metricSet.Merge(storageMetrics)
 
-	// Check if any of the missing data has been filled in since acquiring the lock.
-	// As its possible another request was already populating the cache when we tried to take the lock.
-	projectsToFetch = invalidProjectFilters(projectNames)
+	// Update the cache and get the projects which are either not in cache or have expired.
+	metricsCacheLock.Lock()
+
+	if refreshInternal {
+		metricsCacheInternal = metricsCacheEntry{
+			expiry:  time.Now().Add(metricsCacheDuration),
+			metrics: intMetrics,
+		}
+	}
+
+	if refreshStorage {
+		metricsCacheStorage = metricsCacheEntry{
+			expiry:  time.Now().Add(metricsStorageCacheDuration),
+			metrics: storageMetrics,
+		}
+	}
+
+	if projectName == "" {
+		metricsCacheProjects = projectNames
+		metricsCacheProjectsExpiry = time.Now().Add(metricsCacheDuration)
+	}
+
+	var projectsToFetch []dbCluster.InstanceFilter
+	for _, p := range projectNames {
+		cache, ok := metricsCache[p]
+		if !ok || cache.expiry.Before(time.Now()) {
+			// If missing or expired, record it.
+			projectsToFetch = append(projectsToFetch, dbCluster.InstanceFilter{
+				Project: &p,
+				Node:    &s.ServerName,
+			})
+
+			continue
+		}
+
+		// If present and valid, merge the existing data.
+		metricSet.Merge(cache.metrics)
+	}
+
+	metricsCacheLock.Unlock()
 
 	// If all valid, return immediately.
 	if len(projectsToFetch) == 0 {
@@ -286,8 +328,8 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 				projectName := inst.Project().Name
 				instanceMetrics, err := inst.Metrics()
 				if err != nil {
-					// Ignore stopped instances.
-					if !errors.Is(err, instanceDrivers.ErrInstanceIsStopped) {
+					// Ignore stopped instances and those whose metrics are about to be available again.
+					if !errors.Is(err, instanceDrivers.ErrInstanceIsStopped) && !errors.Is(err, instanceDrivers.ErrInstanceMetricsPending) {
 						logger.Warn("Failed getting instance metrics", logger.Ctx{"instance": inst.Name(), "project": projectName, "err": err})
 					}
 				} else {
@@ -335,7 +377,7 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 	updatedProjects := []string{}
 	for project, entries := range newMetrics {
 		metricsCache[project] = metricsCacheEntry{
-			expiry:  time.Now().Add(cacheDuration),
+			expiry:  time.Now().Add(metricsCacheDuration),
 			metrics: entries,
 		}
 
@@ -349,13 +391,49 @@ func metricsGet(d *Daemon, r *http.Request) response.Response {
 		}
 
 		metricsCache[*project.Project] = metricsCacheEntry{
-			expiry: time.Now().Add(cacheDuration),
+			expiry: time.Now().Add(metricsCacheDuration),
 		}
 	}
 
 	metricsCacheLock.Unlock()
 
 	return getFilteredMetrics(s, r, compress, metricSet)
+}
+
+// metricsFromCache returns the requested metrics if all of them are cached.
+func metricsFromCache(projectName string) *metrics.MetricSet {
+	metricsCacheLock.Lock()
+	defer metricsCacheLock.Unlock()
+
+	now := time.Now()
+
+	if metricsCacheInternal.expiry.Before(now) || metricsCacheStorage.expiry.Before(now) {
+		return nil
+	}
+
+	projectNames := []string{projectName}
+	if projectName == "" {
+		if metricsCacheProjectsExpiry.Before(now) {
+			return nil
+		}
+
+		projectNames = metricsCacheProjects
+	}
+
+	metricSet := metrics.NewMetricSet(nil)
+	metricSet.Merge(metricsCacheInternal.metrics)
+	metricSet.Merge(metricsCacheStorage.metrics)
+
+	for _, name := range projectNames {
+		cache, ok := metricsCache[name]
+		if !ok || cache.expiry.Before(now) {
+			return nil
+		}
+
+		metricSet.Merge(cache.metrics)
+	}
+
+	return metricSet
 }
 
 func getFilteredMetrics(s *state.State, r *http.Request, compress bool, metricSet *metrics.MetricSet) response.Response {
@@ -636,28 +714,50 @@ func internalMetrics(ctx context.Context, s *state.State, tx *db.ClusterTx) *met
 	out.AddSamples(metrics.GoStackSysBytes, metrics.Sample{Value: float64(ms.StackSys)})
 	out.AddSamples(metrics.GoSysBytes, metrics.Sample{Value: float64(ms.Sys)})
 
-	// If on IncusOS, include OS metrics.
-	if s.OS.IncusOS != nil {
-		client := http.Client{}
-		client.Transport = &http.Transport{
-			DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
-				return net.DialTimeout("tcp", "127.0.0.1:9100", 50*time.Millisecond)
+	return out
+}
+
+// fetchRawMetrics retrieves Prometheus text format metrics from a local endpoint, returning nil if it doesn't serve any.
+func fetchRawMetrics(ctx context.Context, network string, address string, path string) []byte {
+	client := http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(_ context.Context, _ string, _ string) (net.Conn, error) {
+				return net.DialTimeout(network, address, 50*time.Millisecond)
 			},
 			DisableKeepAlives:     true,
 			ExpectContinueTimeout: time.Second * 5,
 			ResponseHeaderTimeout: time.Second * 5,
-		}
-
-		resp, err := client.Get("http://incus-os/metrics")
-		if err == nil {
-			defer logger.WarnOnError(resp.Body.Close, "Failed to close response body")
-
-			osMetrics, err := io.ReadAll(resp.Body)
-			if err == nil {
-				out.AddRaw(osMetrics)
-			}
-		}
+		},
 	}
 
-	return out
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://incus-os"+path, nil)
+	if err != nil {
+		return nil
+	}
+
+	// The output is appended to our own, so it must not use the OpenMetrics format (# EOF terminator).
+	req.Header.Set("Accept", "text/plain; version=0.0.4")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+
+	defer logger.WarnOnError(resp.Body.Close, "Failed to close response body")
+
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+		return nil
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+
+	if data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+
+	return data
 }

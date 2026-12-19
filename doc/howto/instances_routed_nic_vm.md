@@ -3,7 +3,42 @@
 
 インスタンスに {ref}`routed NIC デバイス <nic-routed>` を追加する際、link-local ゲートウェイ IP をデフォルトルートとして使用するようにインスタンスを設定する必要があります。
 コンテナでは、これは自動的に設定されます。
-仮想マシンでは、ゲートウェイは手動あるいは `cloud-init` のような仕組みで設定する必要があります。
+仮想マシンでは、ゲートウェイは{ref}`マネージドのroutedネットワーク <network-routed>`によりDHCPで配布するか、`cloud-init`のような仕組みで手動で設定する必要があります。
+
+(instances-routed-nic-vm-network)=
+## マネージドのroutedネットワークを使う
+
+マネージドのroutedネットワークはそれに接続するrouted NICの設定を提供し、各仮想マシンNIC用にDHCPサーバーを稼働しますので、仮想マシンはネットワーク設定を一切持つ必要がありません。
+
+まず、インスタンスのアドレスを得るサブネットを持つネットワークを作ります：
+
+    incus network create routed0 --type=routed parent=my-parent-network ipv4.subnets=192.0.2.0/24 ipv6.subnets=2001:db8::/64 dns.nameservers=192.0.2.53
+
+このコマンドで、`my-parent-network`は親のネットワークで、サブネットは親のサブネットの一部です。
+自身のrouted NICと同様に、親のネットワークはproxy ARP／NDPを有効にするように{ref}`設定する <nic-routed>`必要があります。
+インスタンスのアドレスが別の方法でホストにルーティングされる場合、例えば{ref}`BGP <network-bgp>`でルーティングするなど、`parent`は指定不要です。
+
+```{note}
+クラスターでは、最初に各メンバーで`--target=<cluster_member>`フラグを指定してペンディングしたネットワークを作成し、各メンバーに応じた`parent`を設定する必要があります。{ref}`network-create-cluster`を参照してください。
+```
+
+次にインスタンスを初期化しネットワークに接続します：
+
+    incus init images:debian/12 bookworm --vm
+    incus config device add bookworm eth0 nic network=routed0
+
+インスタンスが起動したら、Incusは各サブネットの最初の空きアドレスをインスタンスに割り当て、`volatile.eth0.ipv4.address`と`volatile.eth0.ipv6.address`に記録します。
+代わりに特定のアドレスを使うには、NICにアドレスを設定してください。例えば`ipv4.address=192.0.2.2 ipv6.address=2001:db8::2`のように。
+
+するとインスタンスを起動できます：
+
+    incus start bookworm
+
+インスタンスはDHCPでゲートウェイとネームサーバーとともに`/32`と`/128`のアドレスを取得します。
+詳細は{ref}`network-routed-dhcp`を参照してください。
+
+(instances-routed-nic-vm-cloud-init)=
+## `cloud-init`でゲートウェイを設定する
 
 `cloud-init` でゲートウェイを設定するには、まずインスタンスを初期化します:
 

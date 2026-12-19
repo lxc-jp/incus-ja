@@ -932,6 +932,12 @@ func CreateInternal(s *state.State, args db.InstanceArgs, op *operations.Operati
 				ExpiryDate:   sql.NullTime{Time: args.ExpiryDate, Valid: true},
 			}
 
+			// A snapshot may hold as much as its instance does.
+			err = cluster.CheckLimits(ctx, tx.Tx(), "instances", "instance", int64(instance.ID), args.Config, devices)
+			if err != nil {
+				return err
+			}
+
 			id, err := cluster.CreateInstanceSnapshot(ctx, tx.Tx(), snapshot)
 			if err != nil {
 				return fmt.Errorf("Add snapshot info to the database: %w", err)
@@ -984,6 +990,11 @@ func CreateInternal(s *state.State, args db.InstanceArgs, op *operations.Operati
 			ExpiryDate:   sql.NullTime{Time: args.ExpiryDate, Valid: true},
 		}
 
+		err = cluster.CheckLimits(ctx, tx.Tx(), "instances", "instance", -1, args.Config, devices)
+		if err != nil {
+			return err
+		}
+
 		instanceID, err := cluster.CreateInstance(ctx, tx.Tx(), dbInst)
 		if err != nil {
 			return fmt.Errorf("Add instance info to the database: %w", err)
@@ -1009,8 +1020,7 @@ func CreateInternal(s *state.State, args db.InstanceArgs, op *operations.Operati
 			return err
 		}
 
-		// Re-check project limits now that the instance is recorded, so concurrent creations
-		// can't all pass the earlier check.
+		// Re-check project limits and restrictions now that the instance is recorded.
 		if !args.Snapshot {
 			err = project.CheckLimits(tx, args.Project)
 			if err != nil {
@@ -1030,15 +1040,13 @@ func CreateInternal(s *state.State, args db.InstanceArgs, op *operations.Operati
 			return fmt.Errorf("Unexpected instance database ID %d: %w", dbInst.ID, err)
 		}
 
-		newArgs, err := tx.InstancesToInstanceArgs(ctx, false, dbInst)
+		// Reload the profiles as the caller's copy may be stale.
+		newArgs, err := tx.InstancesToInstanceArgs(ctx, true, dbInst)
 		if err != nil {
 			return err
 		}
 
-		// Populate profile info that was already loaded.
-		newInstArgs := newArgs[dbInst.ID]
-		newInstArgs.Profiles = args.Profiles
-		args = newInstArgs
+		args = newArgs[dbInst.ID]
 
 		return nil
 	})
@@ -1071,8 +1079,8 @@ func CreateInternal(s *state.State, args db.InstanceArgs, op *operations.Operati
 
 	reverter.Add(cleanup)
 
-	// Wipe any existing log for this instance name.
-	if clearLogDir {
+	// Wipe any existing log for this instance name (snapshot paths are inside of the parent's).
+	if clearLogDir && !inst.IsSnapshot() {
 		_ = os.RemoveAll(inst.LogPath())
 		_ = os.RemoveAll(inst.RunPath())
 	}
@@ -1244,9 +1252,19 @@ func SnapshotToProtobuf(snap *api.InstanceSnapshot) *migration.Snapshot {
 	archID, _ := osarch.ArchitectureID(snap.Architecture)
 	arch := int32(archID)
 	stateful := snap.Stateful
-	creationDate := snap.CreatedAt.UTC().Unix()
-	lastUsedDate := snap.LastUsedAt.UTC().Unix()
-	expiryDate := snap.ExpiresAt.UTC().Unix()
+	// Zero times are sent as 0 (unset).
+	var creationDate, lastUsedDate, expiryDate int64
+	if !snap.CreatedAt.IsZero() {
+		creationDate = snap.CreatedAt.Unix()
+	}
+
+	if !snap.LastUsedAt.IsZero() {
+		lastUsedDate = snap.LastUsedAt.Unix()
+	}
+
+	if !snap.ExpiresAt.IsZero() {
+		expiryDate = snap.ExpiresAt.Unix()
+	}
 
 	return &migration.Snapshot{
 		Name:         &snap.Name,
@@ -1309,16 +1327,17 @@ func SnapshotProtobufToInstanceArgs(s *state.State, inst Instance, snap *migrati
 		Project:      inst.Project().Name,
 	}
 
-	if snap.GetCreationDate() != 0 {
-		args.CreationDate = time.Unix(snap.GetCreationDate(), 0)
+	// Older servers send zero times as negative timestamps.
+	if snap.GetCreationDate() > 0 {
+		args.CreationDate = time.Unix(snap.GetCreationDate(), 0).UTC()
 	}
 
-	if snap.GetLastUsedDate() != 0 {
-		args.LastUsedDate = time.Unix(snap.GetLastUsedDate(), 0)
+	if snap.GetLastUsedDate() > 0 {
+		args.LastUsedDate = time.Unix(snap.GetLastUsedDate(), 0).UTC()
 	}
 
-	if snap.GetExpiryDate() != 0 {
-		args.ExpiryDate = time.Unix(snap.GetExpiryDate(), 0)
+	if snap.GetExpiryDate() > 0 {
+		args.ExpiryDate = time.Unix(snap.GetExpiryDate(), 0).UTC()
 	}
 
 	return &args, nil

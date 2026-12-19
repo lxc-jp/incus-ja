@@ -79,8 +79,28 @@ Incus は 2 つのホスト間でインスタンスとストレージボリュ�
 
 最適化された export オプションを使用でき、すると通常はより短時間でエクスポートでき tarball のサイズも小さくなります。
 しかし、バックアップの tarball をリストアする際は同じストレージドライバーを使う必要があります。
+古いバージョンのIncusでそのようなtarballをインポートする必要がある場合は{ref}`backup-optimized-older`を参照してください。
 
 手順は{ref}`instances-backup-export`と{ref}`storage-backup-export`を参照してください。
+
+(backup-optimized-older)=
+##### 古いサーバーで最適化されたtarbllをインポートする
+
+最適化されたtarballはストレージドライバーから直接ストリーミングされます。
+そのデータのサイズが事前にわからないため、大きなボリュームやスナップショットはtarball内で（`.bin`で終わる）同じ名前の複数の連続したエントリーとして保管されています。
+
+バージョン7.7までのIncusではそれらのエントリーのうち最初のエントリーしか読まないため、そのようなtarballのインポートはストリームが短いあるいは不完全であるというエラーを出さずに失敗します。
+そのようなサーバーでインポートするには、まずそのようなファイルをそれぞれ1つのピースになるようにtarballを再構築してください：
+
+    mkdir repack
+    tar -xf backup.tar.gz -C repack
+    for name in $(tar -tf backup.tar.gz | grep '\.bin$' | sort -u); do
+        tar -xOf backup.tar.gz "${name}" > "repack/${name}"
+    done
+    tar -czf backup-repacked.tar.gz -C repack backup
+
+再構築したtarballは通常どおりインポートできます。
+再構築には展開したコンテンツと新しいtarballのための空きスペースが必要です。
 
 #### スナップショット
 

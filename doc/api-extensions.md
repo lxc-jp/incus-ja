@@ -283,6 +283,9 @@ Incus はホスト上でその VLAN を持つ既存のインターフェース�
 `POST /1.0/images` に `aliases` フィールドを新たに追加します。イメージの
 作成／インポート時にエイリアスを設定できるようになります。
 
+このフィールドはイメージファイルをアップロードする際には使えません。リクエストボディーがファイルそのものだからです。
+代わりに`X-Incus-aliases`ヘッダーを使ってください。
+
 ## `container_stateless_copy`
 
 `POST /1.0/containers/<name>` に `live` という属性を新たに導入します。
@@ -1363,7 +1366,7 @@ Bridge:
 これは子供の OVN ネットワークで `ipv4.routes.external` と `ipv6.routes.external` の設定で使用可能な外部のルートを指定します。
 
 プロジェクトに `restricted.networks.subnets` 設定を追加します。
-これはプロジェクト内の OVN ネットワークで使用可能な外部のサブネットを指定します（未設定の場合はアップリンクネットワークで定義されるすべてのルートが使用可能です）。
+これはプロジェクト内の OVN ネットワークで使用可能な外部のサブネットを指定します（未設定の場合は制限されたプロジェクトはどの外部のサブネットも使えません）。
 
 ## `network_ovn_nat`
 
@@ -2637,6 +2640,7 @@ OVNネットワークに`bridge.external_interfaces`のサポートを追加し�
 ## `image_import_alias`
 
 イメージをアップロードする際にエイリアスを設定するために `X-Incus-aliases` HTTP ヘッダーを追加します。
+このヘッダーはエイリアス名だけを設定します。説明は後ほど`image_import_alias_description`で追加されます。
 
 ## `authorization_scriptlet`
 
@@ -3501,3 +3505,65 @@ VMの設定ボリュームのrootに`kernel.uki`か`kernel.img`のファイル�
 これは`incus storage volume import-url`として公開されます。
 
 この拡張は`restricted.backups.servers`プロジェクトオプションも追加します。これで制限されたプロジェクトがバックアップをインポートできるサーバーの一覧を設定できます。
+
+## `storage_volume_snapshot_state`
+
+`GET /1.0/storage-pools/{poolName}/volumes/{type}/{volumeName}/snapshots/{snapshotName}/state`を追加します。これはストレージボリュームスナップショットの状態を返します。
+ブロックボリュームについては、`usage.total`はスナップショットの実際のサイズです。
+
+## `backup_import_copy`
+
+インスタンスバックアップインポートに`X-Incus-copy` HTTPヘッダーを追加します。
+`true`に設定された場合、（`volatile.uuid`やMACアドレスなどの）揮発性のキーはリセットされ、インスタンスのコピーと同じように、`copy`テンプレートトリガーが適用されます。
+`true`ではない場合、`volatile.uuid`が別のインスタンスで使用中であればバックアップのインポートは拒否されます。
+
+## `image_import_alias_description`
+
+イメージのアップロードの際に使われる`X-Incus-aliases`ヘッダーにエイリアスの説明を追加します。
+
+ヘッダーの値はURLエンコードされ、エイリアス1つにつき1つの`alias`キーと説明1つにつき1つの`description`キーを持ちます。
+説明はエイリアスの順序に対応します：最初の`description`は最初の`alias`に対応し、残りも同様です。
+例えば、`alias=web&alias=db&description=Web+server&description=Database`は`web`を`Web server`という説明、`db`を`Database`という説明で作成します。
+
+対応する`description`がないエイリアスは説明は空になります。
+
+## `projects_restricted_migrations_servers`
+
+`restricted.migrations.servers`プロジェクト設定オプションを追加します。これは制限されたプロジェクトから`pull`および`push`モードのマイグレーションが接続できるサーバーのリストです。
+これを設定しない場合、制限されたプロジェクトは従来どおり両モードを拒否し続けます。
+
+## `projects_restricted_networks_peers`
+
+`restricted.networks.peers`プロジェクトオプションを追加します。これは制限されたプロジェクトが自身のネットワークをピアリングするネットワークを持つプロジェクトのリストです。
+これを設定しない場合、制限されたプロジェクトはプロジェクト内のネットワークのみピアリングできます。
+
+## `authorization_view_sensitive`
+
+`can_view_sensitive`という権限をインスタンスとプロファイルに追加します。
+インスタンス、インスタンススナップショット、あるいはプロファイルを閲覧可能ですが、`can_view_sensitive`も`can_edit`も持たないクライアントは`cloud-init.*`、`environment.*`、`systemd.credential.*`、`systemd.credential-binary.*`、`user.*`設定キーは取得できなくなります。
+{ref}`authorization-sensitive-config`を参照してください。
+
+## `network_type_routed`
+
+マネージドの`routed`ネットワークのサポートを追加します。
+
+NICの`network`プロパティーを使ってマネージドの`routed`ネットワークを作成しNICデバイスにリンクできます。
+`ipv4.subnets`と`ipv6.subnets`はNICの`ipv4.address`と`ipv6.address`を制限し、`vrf`やホストルーティングテーブルの設定などの、routed NICのデフォルト値を提供できます。
+NICにアドレスが設定されていない場合、ファミリーごとに1つのアドレスがサブネットから割り当てられ、`volatile.<name>.ipv4.address`と`volatile.<name>.ipv6.address`に記録されます。
+
+仮想マシンでは、NICのアドレスはホスト側のゲートウェイの裏側でDHCPでは`/32`として、DHCPv6では`/128`として配布されます。
+これは`ipv4.dhcp`と`ipv6.dhcp`キーで制御され、`dns.nameservers`で広告されるDNSサーバーを設定します。
+
+## `logging_loki_tenant`
+
+`logging.NAME.target.tenant`サーバー設定キーを追加します。これはイベントをマルチテナントのLokiサーバーに送信する際に使うテナントID（`X-Scope-OrgID`ヘッダー）を設定します。
+
+## `amd_sev_snp`
+
+新しく追加された`security.sev.policy.snp`設定キーを通して仮想マシンにAMD SEV-SNP （Secure Nested Paging）のサポート追加します。
+
+## `instances_debug_repair_discard_bitmaps`
+
+インスタンス修復アクションとして`discard-bitmaps`を追加します（`POST /1.0/instances/{name}/debug/repair`）。
+停止した仮想マシンのディスクに保存されたダーティービットマップが原因で仮想マシンが起動できないとき、ダーティービットマップを破棄します。
+増分バックアップの状態は失われますので、インスタンスの次回のバックアップはフルバックアップになります。

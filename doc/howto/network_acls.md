@@ -51,6 +51,15 @@ ACL のプロパティには次のものがあります:
 - *イングレス (ingress)* ルールは NIC に向かう内向きのトラフィックに適用されます。
 - *エグレス (egress)* ルールは NIC から出ていく外向きのトラフィックに適用されます。
 
+```{important}
+ACLに`drop`または`reject`ルールしかない場合や、全くルールを持たない場合も、どのルールにもマッチしないトラフィックは拒否されます。
+特定のトラフィックをブロックしてそれ以外のすべてを許可するには、{ref}`デフォルトアクション <network-acls-defaults>`を`allow`に変更してください。
+```
+
+OVNネットワークでは、2つのリストは別々に強制されます。
+2つのインスタンス間のトラフィックは、送信側のNICのエグレスルール（またはデフォルトのエグレスアクション）と受信側のNICのイングレスルール（またはデフォルトのイングレスアクション）の両方で許可される必要があります。
+`allow`ルールで許可されたトラフィックのリプライは常に許可されますが、`allow-stateless`ルールはリプライにマッチするルールが必要です。
+
 ACL にルールを追加するには、以下のコマンドを使います。 `<direction>` には `ingress` か `egress` のどちらかを指定します:
 
 ```bash
@@ -211,6 +220,7 @@ incus config device set <instance_name> <device_name> security.acls="<ACL_name>"
 
 この挙動はネットワークと NIC レベルの `security.acls.default.ingress.action` と `security.acls.default.egress.action` 設定で変更できます。
 NIC レベルの設定はネットワークレベルの設定を上書きします。
+OVNネットワークでは、NICレベルのデフォルトアクションは自身のACLを持つネットワークのデフォルトアクションと異なる値にはできません。
 
 たとえば、ネットワークに接続されたすべてのインスタンスの内向きのトラフィックを許可（`allow`）するには以下のコマンドを使用します:
 
@@ -232,9 +242,16 @@ incus config device set <instance_name> <device_name> security.acls.default.ingr
 - OVN ACL とは違い、ブリッジ ACL はブリッジと Incus ホストの間の境界のみに適用されます。
   これは外部へと外部からのトラフィックにネットワークポリシーを適用するために使うことしかできないことを意味します。
   ブリッジ間（{spellexception}`intra-bridge`）のファイアウォール、つまり同じブリッジに接続されたインスタンス間のトラフィックを制御するファイアウォールには使えません。ただし、ACLが直接NICデバイスに適用される場合を除きます。その場合は`nftables`の制約を回避するため、`reject`のACLルールがイングレスのトラフィックに適用される場合は`drop`に変換します。
+- NICデバイスに直接適用されるACLはネイティブのLinuxブリッジを必要とします。
+  これらを使用中のNICはOpen vSwitchブリッジ上では起動できません。
 - {ref}`ACL グループとネットワークセレクタ <network-acls-selectors>` はサポートされません。
-- `nftables`ファイアウォールドライバーを使う場合、NICデバイスにACLを適用しインスタンス間のトラフィックを制御できます。この場合は`reject` ACLルールはイングレスのトラフィックに適用され、`nftables`の制限に対処するため`drop`に変換されます。
+- ACLはOpen vSwitchブリッジ（`bridge.driver=openvswitch`あるいはアンマネージドのOpen vSwitchブリッジ）に接続しているNICデバイスに直接適用できません。
+  そのようなNICのトラフィックは`nftables`のブリッジルールをバイパスするので、IncusはNICに`security.acls`を設定するのを拒否し、`security.acls`が設定されたNICを持つインスタンスの起動を拒否します。
 - ベースラインのネットワークサービスルールが（対応する INPUT/OUTPUT チェイン内の） ACL ルールの前に適用されます。これは一旦 ACL チェインに入ってしまうと INPUT/OUTPUT と FORWARD トラフィックを区別できないからです。このため ACL ルールはベースラインのサービスルールをブロックするのには使えません。
+- 確立された接続に属するトラフィックはACLルールに先んじて許可され、接続は全体としてホストでトラッキングされます。
+  ですのでルールはインスタンスのアドレスではないアドレスからのトラフィックを送信できないインスタンスに依存します。
+  信頼しないインスタンスとACLで保護されるインスタンスとブリッジを共有するインスタンスのNICで`security.ipv4_filtering`と`security.ipv6_filtering`を有効にしてください。
+- ACLがNICデバイスに直接適用される際、ARP、IPv4、IPv6以外のEthernetフレームはドロップされます。ACLルールはそのようなEthernetフレームに適用できないためです。
 
 (network-acls-routed-limitations)=
 ## routed NICの制限

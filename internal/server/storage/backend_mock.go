@@ -232,6 +232,11 @@ func (b *mockBackend) MountInstance(inst instance.Instance, op *operations.Opera
 	return &MountInfo{}, nil
 }
 
+// MountInstanceReadOnly mounts an instance volume read-only.
+func (b *mockBackend) MountInstanceReadOnly(inst instance.Instance, op *operations.Operation) (*MountInfo, error) {
+	return &MountInfo{}, nil
+}
+
 // UnmountInstance unmounts an instance volume.
 func (b *mockBackend) UnmountInstance(inst instance.Instance, op *operations.Operation) error {
 	return nil
@@ -288,7 +293,7 @@ func (b *mockBackend) UpdateInstanceSnapshot(inst instance.Instance, newDesc str
 }
 
 // EnsureImage ensures an image volume exists on the pool.
-func (b *mockBackend) EnsureImage(fingerprint string, op *operations.Operation) error {
+func (b *mockBackend) EnsureImage(projectName string, fingerprint string, op *operations.Operation) error {
 	return nil
 }
 

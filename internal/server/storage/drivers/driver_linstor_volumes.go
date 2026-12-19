@@ -580,6 +580,8 @@ func (d *linstor) DeleteVolume(vol Volume, op *operations.Operation) error {
 	l := d.logger.AddContext(logger.Ctx{"volume": vol.Name()})
 	l.Debug("Deleting Linstor volume")
 
+	d.cancelDetach(vol)
+
 	// Delete every matching resource definition, a failed create can leave more than one behind.
 	resourceDefinitions, err := d.getVolumeResourceDefinitions(vol, false)
 	if err != nil {
@@ -784,11 +786,15 @@ func (d *linstor) MountVolume(vol Volume, op *operations.Operation) error {
 			}
 
 			// VM config volumes are small and unmounted while stopped, so repair them when needed.
-			if vol.volType == VolumeTypeVM {
+			if vol.volType == VolumeTypeVM && !vol.mountReadOnly {
 				fsckIfErrors(volDevPath, fsType)
 			}
 
 			mountFlags, mountOptions := linux.ResolveMountOptions(strings.Split(vol.ConfigBlockMountOptions(), ","))
+			if vol.mountReadOnly {
+				mountFlags |= unix.MS_RDONLY
+			}
+
 			l.Debug("Will try mount", logger.Ctx{"mountFlags": mountFlags, "mountOptions": mountOptions})
 			err = TryMount(volDevPath, mountPath, fsType, mountFlags, mountOptions)
 			if err != nil {
@@ -866,10 +872,7 @@ func (d *linstor) UnmountVolume(vol Volume, keepBlockDev bool, op *operations.Op
 	}
 
 	if !keepBlockDev {
-		err = d.deleteDisklessResource(vol)
-		if err != nil {
-			return false, fmt.Errorf("Could not delete diskless resource: %w", err)
-		}
+		d.scheduleDetach(vol)
 	}
 
 	return ourUnmount, nil
@@ -886,6 +889,9 @@ func (d *linstor) RenameVolume(vol Volume, newVolName string, op *operations.Ope
 	if err != nil {
 		return err
 	}
+
+	// A delayed detach couldn't find the volume under its new name.
+	d.runDetach(d.detachKey(vol), nil)
 
 	resourceDefinition, err := d.getResourceDefinition(vol, false)
 	if err != nil {
@@ -1259,6 +1265,19 @@ func (d *linstor) UpdateVolume(vol Volume, changedConfig map[string]string) erro
 	return d.updateVolume(vol, changedConfig)
 }
 
+// GetVolumeDiskSize returns the size in bytes of a block volume without mounting it.
+func (d *linstor) GetVolumeDiskSize(vol Volume) (int64, error) {
+	if !IsContentBlock(vol.contentType) {
+		return -1, ErrNotSupported
+	}
+
+	if vol.IsSnapshot() {
+		return d.getSnapshotSize(vol)
+	}
+
+	return d.getVolumeSize(vol)
+}
+
 // GetVolumeUsage returns the disk space used by the volume.
 func (d *linstor) GetVolumeUsage(vol Volume) (int64, error) {
 	// If mounted, use the filesystem stats for pretty accurate usage information.
@@ -1271,6 +1290,11 @@ func (d *linstor) GetVolumeUsage(vol Volume) (int64, error) {
 		}
 
 		return int64(stat.Blocks-stat.Bfree) * int64(stat.Bsize), nil
+	}
+
+	// Snapshot usage isn't tracked.
+	if vol.IsSnapshot() {
+		return -1, ErrNotSupported
 	}
 
 	usageInKiB, err := d.getVolumeUsage(vol)

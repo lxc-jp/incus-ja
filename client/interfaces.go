@@ -404,6 +404,7 @@ type InstanceServer interface {
 	GetStoragePoolVolumeSnapshotNames(pool string, volumeType string, volumeName string) (names []string, err error)
 	GetStoragePoolVolumeSnapshots(pool string, volumeType string, volumeName string) (snapshots []api.StorageVolumeSnapshot, err error)
 	GetStoragePoolVolumeSnapshot(pool string, volumeType string, volumeName string, snapshotName string) (snapshot *api.StorageVolumeSnapshot, ETag string, err error)
+	GetStoragePoolVolumeSnapshotState(pool string, volumeType string, volumeName string, snapshotName string) (state *api.StorageVolumeState, err error)
 	RenameStoragePoolVolumeSnapshot(pool string, volumeType string, volumeName string, snapshotName string, snapshot api.StorageVolumeSnapshotPost) (op Operation, err error)
 	UpdateStoragePoolVolumeSnapshot(pool string, volumeType string, volumeName string, snapshotName string, volume api.StorageVolumeSnapshotPut, ETag string) (err error)
 
@@ -546,7 +547,7 @@ type ImageFileRequest struct {
 	// If set, it must return the path to the image file or an empty string if not available
 	DeltaSourceRetriever func(fingerprint string, file string) string
 
-	// Maximum unpacked size of an OCI image (0 for no limit)
+	// Maximum downloaded and unpacked size of an OCI image (0 for no limit)
 	MaxUnpackedSize int64
 }
 
@@ -650,6 +651,9 @@ type InstanceBackupArgs struct {
 
 	// Device overrides.
 	Devices []string
+
+	// Reset the instance volatile keys (volatile.uuid, MAC addresses, ...) like an instance copy.
+	Copy bool
 }
 
 // The InstanceCopyArgs struct is used to pass additional options during instance copy.

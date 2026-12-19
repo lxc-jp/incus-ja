@@ -263,15 +263,17 @@ func (d *gpuPhysical) startContainer() (*deviceConfig.RunConfig, error) {
 	}
 
 	// Setup additional unix-char devices for nvidia cards.
-	// No need to mount additional nvidia non-card devices as the nvidia.runtime setting will do this for us.
 	if sawNvidia {
-		instanceConfig := d.inst.ExpandedConfig()
-		if util.IsFalseOrEmpty(instanceConfig["nvidia.runtime"]) {
-			nvidiaDevices, err := d.getNvidiaNonCardDevices()
-			if err != nil {
-				return nil, err
-			}
+		nvidiaDevices, err := nvidiaNonCardDevices()
+		if err != nil {
+			return nil, err
+		}
 
+		instanceConfig := d.inst.ExpandedConfig()
+		if util.IsTrue(instanceConfig["nvidia.runtime"]) {
+			// The NVIDIA runtime mounts those itself, so only allow them.
+			runConf.CGroups = append(runConf.CGroups, nvidiaNonCardCGroups(nvidiaDevices)...)
+		} else {
 			for _, dev := range nvidiaDevices {
 				prefix := deviceJoinPath("unix", d.name)
 				if UnixDeviceExists(d.inst.DevicesPath(), prefix, dev.path) {
@@ -340,9 +342,9 @@ func (d *gpuPhysical) startVM() (*deviceConfig.RunConfig, error) {
 	}
 
 	// Make sure that vfio-pci is loaded.
-	err = linux.LoadModule("vfio-pci")
+	err = linux.LoadModule(pcidev.DriverVFIOGeneric)
 	if err != nil {
-		return nil, fmt.Errorf("Error loading %q module: %w", "vfio-pci", err)
+		return nil, fmt.Errorf("Error loading %q module: %w", pcidev.DriverVFIOGeneric, err)
 	}
 
 	// Get PCI information about the GPU device.
@@ -361,7 +363,7 @@ func (d *gpuPhysical) startVM() (*deviceConfig.RunConfig, error) {
 		return nil, err
 	}
 
-	err = d.pciDeviceDriverOverrideIOMMU(pciDev, "vfio-pci", false)
+	err = d.pciDeviceDriverOverrideIOMMU(pciDev, pcidev.DriverVFIOGeneric, false)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to override IOMMU group driver: %w", err)
 	}
@@ -479,7 +481,7 @@ func (d *gpuPhysical) postStop() error {
 	// If VM physical pass through, unbind from vfio-pci and bind back to host driver.
 	if d.inst.Type() == instancetype.VM && v["last_state.pci.slot.name"] != "" {
 		pciDev := pcidev.Device{
-			Driver:   "vfio-pci",
+			Driver:   pcidev.DriverVFIOGeneric,
 			SlotName: v["last_state.pci.slot.name"],
 		}
 
@@ -519,8 +521,21 @@ func (d *gpuPhysical) deviceNumStringToUint32(devNum string) (uint32, uint32, er
 	return major, minor, nil
 }
 
-// getNvidiaNonCardDevices returns device information about Nvidia non-card devices.
-func (d *gpuPhysical) getNvidiaNonCardDevices() ([]nvidiaNonCardDevice, error) {
+// nvidiaNonCardCGroups returns the device cgroup rules allowing the Nvidia non-card devices.
+func nvidiaNonCardCGroups(devices []nvidiaNonCardDevice) []deviceConfig.RunConfigItem {
+	rules := make([]deviceConfig.RunConfigItem, 0, len(devices))
+	for _, dev := range devices {
+		rules = append(rules, deviceConfig.RunConfigItem{
+			Key:   "devices.allow",
+			Value: fmt.Sprintf("c %d:%d rwm", dev.major, dev.minor),
+		})
+	}
+
+	return rules
+}
+
+// nvidiaNonCardDevices returns device information about Nvidia non-card devices.
+func nvidiaNonCardDevices() ([]nvidiaNonCardDevice, error) {
 	nvidiaEnts, err := os.ReadDir("/dev")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

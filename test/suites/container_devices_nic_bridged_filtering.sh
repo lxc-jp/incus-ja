@@ -86,7 +86,7 @@ test_container_devices_nic_bridged_filtering() {
             echo "MAC ARP filter not applied as part of mac_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,528,48 != (${macHex}|${macDec}) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @th,208,48 != (${macHex}|${macDec}) drop"; then
             echo "MAC NDP filter not applied as part of mac_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
@@ -326,11 +326,11 @@ test_container_devices_nic_bridged_filtering() {
             echo "MAC ARP filter not applied as part of ipv6_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,528,48 != (${macHex}|${macDec}) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @th,208,48 != (${macHex}|${macDec}) drop"; then
             echo "MAC NDP filter not applied as part of ipv6_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,384,128 != (${ipv6Hex}|${ipv6Dec}) @nh,384,64 != (${ipv6RoutesHex}|${ipv6RoutesDec}) @nh,384,64 != (${ipv6RoutesExternalHex}|${ipv6RoutesExternalDec}) @nh,384,128 != (${ipv6LinkLocalHex}|[0-9]+) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 (@th,64,128 != (${ipv6Hex}|${ipv6Dec}) @th,64,64 != (${ipv6RoutesHex}|${ipv6RoutesDec}) @th,64,64 != (${ipv6RoutesExternalHex}|${ipv6RoutesExternalDec}) @th,64,128 != (${ipv6LinkLocalHex}|[0-9]+)|icmpv6 taddr != 2001:db8:1::2 icmpv6 taddr != 2001:db8:2::/64 icmpv6 taddr != 2001:db8:3::/64 icmpv6 taddr != ${ipv6LinkLocal}) drop"; then
             echo "IPv6 NDP filter not applied as part of ipv6_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
@@ -500,9 +500,9 @@ test_container_devices_nic_bridged_filtering() {
 
     # When IPv{n} addresses are "none", every packet should be dropped.
     for table in "in" "fwd"; do
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x0806 drop" # ARP
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x0800 drop" # IPv4
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x86dd drop" # IPv6
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x0806 drop" # ARP
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x0800 drop" # IPv4
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x86dd drop" # IPv6
     done
 
     incus delete -f "${ctPrefix}A"
@@ -549,11 +549,11 @@ test_container_devices_nic_bridged_filtering() {
             echo "MAC ARP filter not applied as part of ipv4_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,528,48 != (${macHex}|${macDec}) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @th,208,48 != (${macHex}|${macDec}) drop"; then
             echo "MAC NDP filter not applied as part of ipv6_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,384,128 != (${ipv6Hex}|${ipv6Dec}) @nh,384,128 != (${ipv6LinkLocalHex}|[0-9]+) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 (@th,64,128 != (${ipv6Hex}|${ipv6Dec}) @th,64,128 != (${ipv6LinkLocalHex}|[0-9]+)|icmpv6 taddr != 2001:db8::2 icmpv6 taddr != ${ipv6LinkLocal}) drop"; then
             echo "IPv6 NDP filter not applied as part of ipv6_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
@@ -616,7 +616,7 @@ test_container_devices_nic_bridged_filtering() {
             false
         fi
 
-        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @nh,528,48 != (${macHex}|${macDec}) drop"; then
+        if ! echo "${rules}" | grep -P "iifname \"${ctAHost}\" icmpv6 type 136 @th,208,48 != (${macHex}|${macDec}) drop"; then
             echo "MAC NDP filter not applied as part of mac_filtering in nftables (${table}.${ctPrefix}A.eth0)"
             false
         fi
@@ -688,9 +688,9 @@ test_container_devices_nic_bridged_filtering() {
     ctAHost=$(incus config get "${ctPrefix}A" volatile.eth0.host_name)
 
     for table in "in" "fwd"; do
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x0806 drop" # ARP
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x0800 drop" # IPv4
-        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" ether type 0x86dd drop" # IPv6
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x0806 drop" # ARP
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x0800 drop" # IPv4
+        nft -nn list chain bridge incus "${table}.${ctPrefix}A.eth0" | grep -e "iifname \"${ctAHost}\" meta protocol 0x86dd drop" # IPv6
     done
 
     # Delete container and check filters are cleaned up.

@@ -816,10 +816,18 @@ func pruneExpiredAndAutoCreateInstanceSnapshotsTask(d *Daemon) (task.Func, task.
 		}
 
 		// Get list of instances on the local member that are due to have snapshots creating.
-		filter := dbCluster.InstanceFilter{Node: &s.ServerName}
-
 		err = s.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
-			return tx.InstanceList(ctx, func(dbInst db.InstanceArgs, p api.Project) error {
+			// Only load the instances that may have a schedule.
+			instanceIDs, err := tx.GetLocalInstanceIDsWithConfig(ctx, "snapshots.schedule")
+			if err != nil {
+				return err
+			}
+
+			if len(instanceIDs) == 0 {
+				return nil
+			}
+
+			return tx.InstanceListByID(ctx, func(dbInst db.InstanceArgs, p api.Project) error {
 				err = project.AllowSnapshotCreation(&p)
 				if err != nil {
 					return nil
@@ -850,7 +858,7 @@ func pruneExpiredAndAutoCreateInstanceSnapshotsTask(d *Daemon) (task.Func, task.
 				instances = append(instances, inst)
 
 				return nil
-			}, filter)
+			}, instanceIDs)
 		})
 		if err != nil {
 			logger.Error("Failed getting instance snapshot schedule info", logger.Ctx{"err": err})
@@ -942,7 +950,7 @@ func getSourceImageFromInstanceSource(ctx context.Context, s *state.State, tx *d
 	// As its possible for a remote cached image to have its profiles modified after download.
 	if source.Server != "" {
 		for _, architecture := range s.OS.Architectures {
-			cachedFingerprint, err := tx.GetCachedImageSourceFingerprint(ctx, source.Server, source.Protocol, *imageRef, instType, architecture)
+			cachedFingerprint, err := tx.GetCachedImageSourceFingerprint(ctx, projectName, source.Server, source.Protocol, *imageRef, instType, architecture)
 			if err == nil && cachedFingerprint != sourceImageHash {
 				sourceImageHash = cachedFingerprint
 				break
@@ -959,7 +967,7 @@ func getSourceImageFromInstanceSource(ctx context.Context, s *state.State, tx *d
 	return sourceImage, nil
 }
 
-// checkAttachedAccess checks that the caller may view newly attached profiles and custom volumes.
+// checkAttachedAccess checks that the caller may view newly attached profiles and edit newly attached custom volumes.
 func checkAttachedAccess(s *state.State, r *http.Request, projectName string, profiles []string, curProfiles []string, devices map[string]map[string]string, curDevices map[string]map[string]string) error {
 	for _, name := range profiles {
 		if slices.Contains(curProfiles, name) {
@@ -995,7 +1003,7 @@ func checkAttachedAccess(s *state.State, r *http.Request, projectName string, pr
 		volName, _, _ := api.GetParentAndSnapshotName(dev["source"])
 		location := storageVolumeAuthLocation(r.Context(), s, dev["pool"], volProject, volName, db.StoragePoolVolumeTypeCustom)
 
-		err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectStorageVolume(volProject, dev["pool"], db.StoragePoolVolumeTypeNameCustom, volName, location), auth.EntitlementCanView)
+		err = s.Authorizer.CheckPermission(r.Context(), r, auth.ObjectStorageVolume(volProject, dev["pool"], db.StoragePoolVolumeTypeNameCustom, volName, location), auth.EntitlementCanEdit)
 		if err != nil {
 			return err
 		}

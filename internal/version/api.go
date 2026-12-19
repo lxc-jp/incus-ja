@@ -611,6 +611,16 @@ var APIExtensions = []string{
 	"nic_routed_acls",
 	"kernel_boot",
 	"storage_volume_backup_import",
+	"storage_volume_snapshot_state",
+	"backup_import_copy",
+	"image_import_alias_description",
+	"projects_restricted_migrations_servers",
+	"projects_restricted_networks_peers",
+	"authorization_view_sensitive",
+	"network_type_routed",
+	"logging_loki_tenant",
+	"amd_sev_snp",
+	"instances_debug_repair_discard_bitmaps",
 }
 
 // APIExtensionsCount returns the number of available API extensions.

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 
@@ -23,6 +24,13 @@ import (
 
 // RunWrapper is an optional function that's used to wrap rsync, useful for confinement like AppArmor.
 var RunWrapper func(cmd *exec.Cmd, output string, allowedCmds []string) (func(), error)
+
+// unsquashfsXattrsInclude returns whether unsquashfs supports filtering xattrs (4.6 and later).
+var unsquashfsXattrsInclude = sync.OnceValue(func() bool {
+	out, _ := exec.Command("unsquashfs", "-help-all").CombinedOutput()
+
+	return bytes.Contains(out, []byte("-xattrs-include"))
+})
 
 // maxErrorOutput is how much of a command's error output is kept, the archive controls how much there is.
 const maxErrorOutput = 1024 * 1024
@@ -124,6 +132,11 @@ func CompressedTarReader(ctx context.Context, r io.ReadSeeker, unpacker []string
 		// Run the command.
 		err := cmd.Start()
 		if err != nil {
+			// The caller only gets the plain cancel function, so clean up here.
+			if cleanup != nil {
+				cleanup()
+			}
+
 			return nil, cancelFunc, subprocess.NewRunError(unpacker[0], unpacker[1:], err, nil, &buffer)
 		}
 
@@ -246,7 +259,6 @@ func Unpack(file string, path string, blockBackend bool, maxMemory int64, tracke
 		// so ProgressTracker is not possible.
 		command = "unsquashfs"
 		args = append(args, "-f", "-d", path, "-n")
-		args = append(args, "-user-xattrs")
 
 		if maxMemory != 0 {
 			// If maximum memory consumption is less than 256MiB, restrict unsquashfs and limit to a single thread.
@@ -261,6 +273,12 @@ func Unpack(file string, path string, blockBackend bool, maxMemory int64, tracke
 			logger.Warn("Unpack: destination path is NFS, disabling non-user xatttr unpacking", logger.Ctx{"file": file, "command": command, "extension": extension, "path": path, "args": args})
 
 			args = append(args, "-user-xattrs")
+		} else if !unsquashfsXattrsInclude() {
+			// Older versions can't filter xattrs, so file capabilities are lost.
+			args = append(args, "-user-xattrs")
+		} else {
+			// Only extract xattrs that the AppArmor profile lets unsquashfs set.
+			args = append(args, "-xattrs-include", `^(user\.|security\.capability$)`)
 		}
 
 		args = append(args, file)

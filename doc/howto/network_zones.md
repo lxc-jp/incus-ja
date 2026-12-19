@@ -153,8 +153,10 @@ incus network zone edit <network_zone>
 ```
 
 ```{note}
-
 `tsig-keygen`を使用してTSIGキーを生成するとき、キー名は`<zone_name>_<peer_name>.`というフォーマットに従わなければなりません。たとえば、ゾーン名が`incus.example.net`でピア名が`bind9`の場合、キー名は`incus.example.net_bind9.`でなければなりません。この形式に従わない場合、ゾーン転送が失敗する可能性があります。
+
+キー名はすべてのネットワークゾーンにまたがってユニークである必要があります。
+キー名が別のゾーンのピアーのキー名と同じであるようなピアー（例えば、ゾーン`example.net`のピアー`dns_bind9`とゾーン`example.net_dns`のピアー`bind9`）は拒否されます。
 ```
 
 ## ネットワークにネットワークゾーンを追加する

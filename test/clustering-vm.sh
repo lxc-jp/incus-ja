@@ -387,16 +387,25 @@ if section_enabled moves; then
 
     log "Live migrate the shared storage VM across the members"
     incus config device add "${REMOTE}:v2" eth9 nic nictype=p2p
+
+    # Sorting before vol1, the hotplugged disk takes another SCSI id than a regular start gives it.
+    incus storage volume create "${REMOTE}:shared" vol0 --type=block size=64MiB
+    incus storage volume attach "${REMOTE}:shared" vol0 v2
+    write_volume_marker vol0 hotplug format
     for i in $(seq 2 "${MEMBERS}") 1; do
         incus move "${REMOTE}:v2" "${REMOTE}:v2" --target "$(member "${i}")"
         check_vm v2 "$(member "${i}")"
         check_volumes
+        check_volume_marker vol0 hotplug
     done
 
     # Unplugging the NIC added after boot must leave the boot time one alone.
     incus config device remove "${REMOTE}:v2" eth9
     incus exec "${REMOTE}:v2" -- test -e /sys/class/net/enp5s0
     ! incus exec "${REMOTE}:v2" -- test -e /sys/class/net/enp6s0 || false
+
+    incus storage volume detach "${REMOTE}:shared" vol0 v2
+    incus storage volume delete "${REMOTE}:shared" vol0
 
     log "Check the storage locks of the shared storage VM"
     incus storage volume create "${REMOTE}:shared" vol4 --type=block size=64MiB
@@ -433,6 +442,7 @@ if section_enabled moves; then
     log "Live migrate the local storage VM"
     incus storage volume create "${REMOTE}:shared" vol5 --type=block size=64MiB
     incus config device add "${REMOTE}:v1" vol5 disk pool=shared source=vol5 dependent=true
+    wait_disks "${REMOTE}:v1" scsi-0QEMU_QEMU_HARDDISK_incus_vol5
     incus move "${REMOTE}:v1" "${REMOTE}:v1" --target "$(member 2)"
     check_vm v1 "$(member 2)"
     check_following_volume "$(member 2)"
@@ -446,10 +456,20 @@ if section_enabled moves; then
     incus storage volume list "${REMOTE}:local" --format csv --columns nL | grep -Fx "vol5,$(member 1)"
 
     log "Live move the local dependent disk of the local storage VM to shared storage"
+    # Data zeroed after a snapshot has to stay zero once both land as qcow2 layers.
+    disk="/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_incus_vol5"
+    wait_disks "${REMOTE}:v1" scsi-0QEMU_QEMU_HARDDISK_incus_vol5
+    incus exec "${REMOTE}:v1" -- sh -c "echo kept | dd of=${disk} bs=1M seek=1 conv=sync oflag=direct status=none"
+    incus exec "${REMOTE}:v1" -- sh -c "echo zeroed | dd of=${disk} bs=1M seek=2 conv=sync oflag=direct status=none"
+    incus snapshot create "${REMOTE}:v1" layers
+    incus exec "${REMOTE}:v1" -- dd if=/dev/zero of="${disk}" bs=1M seek=2 count=1 oflag=direct status=none
     incus move "${REMOTE}:v1" "${REMOTE}:v1" --target "$(member 2)" -d vol5,pool=shared
     check_vm v1 "$(member 2)"
     check_following_volume "$(member 2)"
     [ "$(incus config device get "${REMOTE}:v1" vol5 pool)" = "shared" ]
+    incus exec "${REMOTE}:v1" -- dd if="${disk}" bs=1M skip=1 count=1 iflag=direct status=none | head -n 1 | grep -Fx kept
+    [ -z "$(incus exec "${REMOTE}:v1" -- sh -c "dd if=${disk} bs=1M skip=2 count=1 iflag=direct status=none | tr -d '\0'")" ]
+    incus snapshot delete "${REMOTE}:v1" layers
     wait_locked "$(member 1)" custom_default_vol5.block
     incus move "${REMOTE}:v1" "${REMOTE}:v1" --target "$(member 1)"
     check_vm v1 "$(member 1)"
@@ -457,6 +477,22 @@ if section_enabled moves; then
     wait_locked "$(member 2)" custom_default_vol5.block
     incus config device remove "${REMOTE}:v1" vol5
     incus storage volume delete "${REMOTE}:shared" vol5
+
+    log "Evacuate the member running the local storage VM"
+    incus cluster evacuate "${REMOTE}:$(member 1)" --force
+    target="$(incus list "${REMOTE}:" v1 -c L -f csv)"
+    [ "${target}" != "$(member 1)" ]
+    check_vm v1 "${target}"
+    check_following_volume "${target}"
+    check_vm v2 "$(incus list "${REMOTE}:" v2 -c L -f csv)"
+    check_volumes
+
+    log "Restore the member running the local storage VM"
+    incus cluster restore "${REMOTE}:$(member 1)" --force
+    check_vm v1 "$(member 1)"
+    check_following_volume "$(member 1)"
+    check_vm v2 "$(member 1)"
+    check_volumes
 
     log "Move the stopped local storage VM"
     incus stop -f "${REMOTE}:v1"
@@ -802,18 +838,17 @@ if section_enabled copies; then
     incus storage volume delete "${REMOTE}:shared" vol9
 
     log "Restore a snapshot of the running VM with a dependent disk"
-    # Sorting after vol2 keeps the SCSI ids gapless once it is unplugged, which live migration still needs.
-    incus storage volume create "${REMOTE}:shared" vol9 --type=block size=64MiB
-    incus config device add "${REMOTE}:v2" vol9 disk pool=shared source=vol9 dependent=true
-    write_volume_marker vol9 dep format
+    incus storage volume create "${REMOTE}:shared" vol10 --type=block size=64MiB
+    incus config device add "${REMOTE}:v2" vol10 disk pool=shared source=vol10 dependent=true
+    write_volume_marker vol10 dep format
     incus snapshot create "${REMOTE}:v2" dep
-    write_volume_marker vol9 current
+    write_volume_marker vol10 current
     incus snapshot restore "${REMOTE}:v2" dep
     incus wait "${REMOTE}:v2" agent --timeout=600 --interval=2
-    check_volume_marker vol9 dep
+    check_volume_marker vol10 dep
     incus snapshot delete "${REMOTE}:v2" dep
-    incus config device remove "${REMOTE}:v2" vol9
-    incus storage volume delete "${REMOTE}:shared" vol9
+    incus config device remove "${REMOTE}:v2" vol10
+    incus storage volume delete "${REMOTE}:shared" vol10
     incus exec "${REMOTE}:v2" -- sh -c "echo live > /dev/shm/marker"
 
     log "Live migrate the shared storage VM after removing the dependent disk"

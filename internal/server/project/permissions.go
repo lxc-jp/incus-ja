@@ -164,7 +164,7 @@ func AllowInstanceCreation(tx *db.ClusterTx, projectName string, req api.Instanc
 	return nil
 }
 
-// CheckLimits returns an error if the project's current instances and volumes exceed its limits.
+// CheckLimits returns an error if the project's current instances and volumes violate its limits or restrictions.
 // It is meant to run inside the transaction recording a new instance or volume, closing the window
 // between the pre-creation check and the database insert.
 func CheckLimits(tx *db.ClusterTx, projectName string) error {
@@ -197,25 +197,8 @@ func CheckLimits(tx *db.ClusterTx, projectName string) error {
 		}
 	}
 
-	aggregateKeys := []string{}
-	for key := range info.Project.Config {
-		if slices.Contains(allAggregateLimits, key) || strings.HasPrefix(key, projectLimitDiskPool) {
-			aggregateKeys = append(aggregateKeys, key)
-		}
-	}
-
-	if len(aggregateKeys) == 0 {
-		return nil
-	}
-
-	instances, err := expandInstancesConfigAndDevices(info.Instances, info.Profiles)
-	if err != nil {
-		return err
-	}
-
-	info.Instances = instances
-
-	return checkAggregateLimits(info, aggregateKeys)
+	// The project or its profiles may have changed since the pre-creation check.
+	return checkRestrictionsAndAggregateLimits(tx, info)
 }
 
 // AllowInstanceMigrationSource checks that the project restrictions allow the migration source of the request.
@@ -232,31 +215,69 @@ func AllowInstanceMigrationSource(tx *db.ClusterTx, projectName string, req api.
 	return checkMigrationSource(info.Project, req)
 }
 
-// AllowMigrationTarget refuses push mode migration in restricted projects, as the server would connect
-// to an arbitrary remote URL.
-func AllowMigrationTarget(tx *db.ClusterTx, projectName string) error {
+// AllowMigrationTarget returns an error if a restricted project can't push a migration to operationURL.
+func AllowMigrationTarget(tx *db.ClusterTx, projectName string, operationURL string) error {
 	info, err := fetchProject(tx, projectName, true)
 	if err != nil {
 		return err
 	}
 
-	if info != nil && util.IsTrue(info.Project.Config["restricted"]) {
-		return errors.New("Restricted projects aren't allowed to use push mode migration")
+	if info == nil {
+		return nil
+	}
+
+	return checkMigrationServer(info.Project.Config, "push", operationURL)
+}
+
+// checkMigrationServer returns an error if a restricted project can't have the server connect to operationURL.
+func checkMigrationServer(projectConfig map[string]string, mode string, operationURL string) error {
+	if !util.IsTrue(projectConfig["restricted"]) {
+		return nil
+	}
+
+	if projectConfig["restricted.migrations.servers"] == "" {
+		return api.StatusErrorf(http.StatusForbidden, "Restricted projects aren't allowed to use %s mode migration", mode)
+	}
+
+	// The migration dials the URL with its https:// prefix swapped for wss://, so the host checked must be the one dialed.
+	if !strings.HasPrefix(operationURL, "https://") {
+		return api.StatusErrorf(http.StatusBadRequest, "Migration operation URL must start with https://")
+	}
+
+	u, err := url.Parse(operationURL)
+	if err != nil {
+		return api.StatusErrorf(http.StatusBadRequest, "Invalid migration operation URL: %v", err)
+	}
+
+	// Only a bare operation URL is expected, keep the rest of the request out of the user's hands.
+	operationID, ok := strings.CutPrefix(u.EscapedPath(), "/1.0/operations/")
+	if !ok || operationID == "" || strings.Contains(operationID, "/") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return api.StatusErrorf(http.StatusBadRequest, "Invalid migration operation URL")
+	}
+
+	if !serverAllowed(projectConfig["restricted.migrations.servers"], u.Host) {
+		return api.StatusErrorf(http.StatusForbidden, "Migration server %q isn't allowed in this project", u.Host)
 	}
 
 	return nil
 }
 
-// checkMigrationSource refuses pull mode migration in restricted projects, as the server would connect
-// to an arbitrary remote URL, and container live migration unless low-level options are allowed, as
-// CRIU would restore the runtime state supplied by the source as root.
+// serverAllowed returns whether host is in the comma-delimited list of servers.
+func serverAllowed(servers string, host string) bool {
+	return slices.ContainsFunc(util.SplitNTrimSpace(servers, ",", -1, true), func(server string) bool { return strings.EqualFold(server, host) })
+}
+
+// checkMigrationSource refuses unlisted pull mode sources and, unless allowed, container live migration as CRIU restores the source's state as root.
 func checkMigrationSource(project api.Project, req api.InstancesPost) error {
 	if !util.IsTrue(project.Config["restricted"]) || req.Source.Type != "migration" {
 		return nil
 	}
 
 	if req.Source.Mode == "pull" {
-		return errors.New("Restricted projects aren't allowed to use pull mode migration")
+		err := checkMigrationServer(project.Config, req.Source.Mode, req.Source.Operation)
+		if err != nil {
+			return err
+		}
 	}
 
 	if req.Source.Live && req.Type != api.InstanceTypeVM && project.Config["restricted.containers.lowlevel"] != "allow" {
@@ -358,7 +379,7 @@ func isVolatileConfigRestricted(project api.Project, instanceType instancetype.T
 
 // isSafeVolatileKey returns whether a volatile.* key may be set in restricted projects.
 func isSafeVolatileKey(key string) bool {
-	if slices.Contains([]string{"volatile.apply_template", "volatile.base_image", "volatile.last_state.power"}, key) {
+	if slices.Contains([]string{"volatile.apply_template", "volatile.base_image", "volatile.last_state.power", "volatile.vm.rtc_adjustment", "volatile.vm.rtc_offset"}, key) {
 		return true
 	}
 
@@ -463,6 +484,24 @@ func restoreRestrictedVolatileConfig(project api.Project, instanceType instancet
 	}
 }
 
+// Keep the unsafe volatile.* keys that an update leaves out, the server relies on them to release host resources.
+func keepRestrictedVolatileConfig(project api.Project, instanceType instancetype.Type, config, currentConfig map[string]string) {
+	if !isVolatileConfigRestricted(project, instanceType) {
+		return
+	}
+
+	for key, value := range currentConfig {
+		if !strings.HasPrefix(key, instance.ConfigVolatilePrefix) || isSafeVolatileKey(key) {
+			continue
+		}
+
+		_, ok := config[key]
+		if !ok {
+			config[key] = value
+		}
+	}
+}
+
 // AllowVolumeCreation returns an error if any project-specific limit or
 // restriction is violated when creating a new custom volume in a project.
 func AllowVolumeCreation(tx *db.ClusterTx, projectName string, poolName string, req api.StorageVolumesPost) error {
@@ -475,10 +514,13 @@ func AllowVolumeCreation(tx *db.ClusterTx, projectName string, poolName string, 
 		return nil
 	}
 
-	// Restricted projects aren't allowed to use pull migration or backup servers outside their allow list.
+	// Restricted projects aren't allowed to use migration or backup servers outside their allow lists.
 	if util.IsTrue(info.Project.Config["restricted"]) {
 		if req.Source.Type == "migration" && req.Source.Mode == "pull" {
-			return errors.New("Restricted projects aren't allowed to use pull mode migration")
+			err := checkMigrationServer(info.Project.Config, req.Source.Mode, req.Source.Operation)
+			if err != nil {
+				return err
+			}
 		}
 
 		if req.Source.Type == "backup" {
@@ -525,9 +567,7 @@ func CheckBackupSourceURL(projectConfig map[string]string, u *url.URL) error {
 		return nil
 	}
 
-	servers := util.SplitNTrimSpace(projectConfig["restricted.backups.servers"], ",", -1, true)
-	allowed := slices.ContainsFunc(servers, func(server string) bool { return strings.EqualFold(server, u.Host) })
-	if !allowed {
+	if !serverAllowed(projectConfig["restricted.backups.servers"], u.Host) {
 		return api.StatusErrorf(http.StatusForbidden, "Backup server %q isn't allowed in this project", u.Host)
 	}
 
@@ -605,13 +645,23 @@ func GetImageSpaceBudget(tx *db.ClusterTx, projectName string) (int64, error) {
 		return -1, nil
 	}
 
-	return getSpaceBudget(info)
+	return getSpaceBudget(tx, info, "")
 }
 
-// GetSpaceBudget returns how much disk space is left in the given project.
+// GetSpaceBudget returns how much disk space is left in the given project on the given storage pool.
+//
+// If no pool is given, the pool with the most space left is used.
 //
 // If no limit is in place, return -1.
-func GetSpaceBudget(tx *db.ClusterTx, projectName string) (int64, error) {
+func GetSpaceBudget(tx *db.ClusterTx, projectName string, poolName string) (int64, error) {
+	// Check that the pool exists as a missing pool can't have a limit.
+	if poolName != "" {
+		_, err := tx.GetStoragePoolID(context.Background(), poolName)
+		if err != nil {
+			return -1, err
+		}
+	}
+
 	info, err := fetchProject(tx, projectName, true)
 	if err != nil {
 		return -1, err
@@ -621,19 +671,50 @@ func GetSpaceBudget(tx *db.ClusterTx, projectName string) (int64, error) {
 		return -1, nil
 	}
 
-	return getSpaceBudget(info)
+	return getSpaceBudget(tx, info, poolName)
 }
 
-func getSpaceBudget(info *projectInfo) (int64, error) {
-	// If "limits.disk" is not set, the budget is unlimited.
-	if info.Project.Config["limits.disk"] == "" {
-		return -1, nil
+func getSpaceBudget(tx *db.ClusterTx, info *projectInfo, poolName string) (int64, error) {
+	// If no pool is given, the data may end up on any of them.
+	poolNames := []string{poolName}
+	if poolName == "" {
+		var err error
+
+		poolNames, err = tx.GetStoragePoolNames(context.Background())
+		if err != nil && !api.StatusErrorCheck(err, http.StatusNotFound) {
+			return -1, fmt.Errorf("Failed loading storage pool names: %w", err)
+		}
 	}
 
-	parser := aggregateLimitConfigValueParsers["limits.disk"]
-	quota, err := parser(info.Project.Config["limits.disk"])
-	if err != nil {
-		return -1, err
+	// The pool limits only apply if all the pools the project can use have one.
+	poolKeys := []string{}
+	poolLimited := len(poolNames) > 0
+	for _, name := range poolNames {
+		if !StoragePoolAllowed(info.Project.Config, name) {
+			continue
+		}
+
+		key := projectLimitDiskPool + name
+		if info.Project.Config[key] == "" {
+			poolLimited = false
+			break
+		}
+
+		poolKeys = append(poolKeys, key)
+	}
+
+	keys := []string{}
+	if info.Project.Config["limits.disk"] != "" {
+		keys = append(keys, "limits.disk")
+	}
+
+	if poolLimited {
+		keys = append(keys, poolKeys...)
+	}
+
+	// If neither "limits.disk" nor the pool limits apply, the budget is unlimited.
+	if len(keys) == 0 && !poolLimited {
+		return -1, nil
 	}
 
 	instances, err := expandInstancesConfigAndDevices(info.Instances, info.Profiles)
@@ -643,16 +724,35 @@ func getSpaceBudget(info *projectInfo) (int64, error) {
 
 	info.Instances = instances
 
-	totals, err := getTotalsAcrossProjectEntities(info, []string{"limits.disk"}, false)
+	totals, err := getTotalsAcrossProjectEntities(info, keys, false)
 	if err != nil {
 		return -1, err
 	}
 
-	if totals["limits.disk"] < quota {
-		return quota - totals["limits.disk"], nil
+	// Get what's left of the project limit and on the pool with the most space left.
+	parser := aggregateLimitConfigValueParsers["limits.disk"]
+	budget := int64(-1)
+	poolBudget := int64(0)
+	for _, key := range keys {
+		quota, err := parser(info.Project.Config[key])
+		if err != nil {
+			return -1, err
+		}
+
+		left := max(quota-totals[key], 0)
+		if key == "limits.disk" {
+			budget = left
+		} else {
+			poolBudget = max(poolBudget, left)
+		}
 	}
 
-	return 0, nil
+	// Use the lowest of the two.
+	if poolLimited && (budget < 0 || poolBudget < budget) {
+		budget = poolBudget
+	}
+
+	return budget, nil
 }
 
 // Check that we would not violate the project limits or restrictions if we
@@ -836,6 +936,7 @@ func checkRestrictions(project api.Project, instances []api.Instance, profiles [
 	devicesChecks := map[string]func(value map[string]string) error{}
 
 	allowContainerLowLevel := false
+	allowContainerInterception := false
 	allowVMLowLevel := false
 	blockVMNesting := false
 	requireIsolated := false
@@ -845,19 +946,24 @@ func checkRestrictions(project api.Project, instances []api.Instance, profiles [
 		// Check if this particular restriction is defined explicitly in the project config.
 		// If not, use the default value. Assign to local var so it doesn't change to the default value of
 		// another restriction by time check functions run.
+		// An empty value means the key is being unset, so the default value applies then too.
 		restrictionKey := i
-		restrictionValue, ok := project.Config[restrictionKey]
-		if !ok {
+		restrictionValue := project.Config[restrictionKey]
+		if restrictionValue == "" {
 			restrictionValue = allRestrictions[restrictionKey]
 		}
 
 		switch restrictionKey {
 		case "restricted.containers.interception":
+			if restrictionValue == "full" {
+				allowContainerInterception = true
+			}
+
 			for _, key := range allowableIntercept {
 				containerConfigChecks[key] = func(instanceValue string) error {
 					disabled := util.IsFalseOrEmpty(instanceValue)
 
-					if restrictionValue != "allow" && !disabled {
+					if restrictionValue != "allow" && restrictionValue != "full" && !disabled {
 						return errors.New("Container syscall interception is forbidden")
 					}
 
@@ -996,20 +1102,33 @@ func checkRestrictions(project api.Project, instances []api.Instance, profiles [
 					return errors.New("Setting the host interface name is forbidden")
 				}
 
+				// VLANs on a shared network aren't the project's to pick (nested OVN NICs are their own).
+				if restrictionValue != "allow" && device["nested"] == "" {
+					for _, key := range []string{"vlan", "vlan.tagged", "vlan.ingress"} {
+						if device[key] != "" {
+							return fmt.Errorf("Setting %q on network devices is forbidden", key)
+						}
+					}
+				}
+
 				// Check if the NIC's parent/network setting is allowed based on the
 				// restricted.devices.nic and restricted.networks.access settings.
 				if device["network"] != "" {
-					if !NetworkAllowed(project.Config, device["network"], true) {
+					if !NetworkAllowed(&project, device["network"], true) {
 						return errors.New("Network not allowed in project")
 					}
 				} else if device["parent"] != "" {
-					if !NetworkAllowed(project.Config, device["parent"], false) {
+					if !NetworkAllowed(&project, device["parent"], false) {
 						return errors.New("Network not allowed in project")
 					}
 				}
 
-				if device["failover"] != "" && !NetworkAllowed(project.Config, device["failover"], false) {
+				if device["failover"] != "" && !NetworkAllowed(&project, device["failover"], false) {
 					return errors.New("Failover network not allowed in project")
+				}
+
+				if device["vrf"] != "" && !NetworkAllowed(&project, device["vrf"], false) {
+					return errors.New("VRF not allowed in project")
 				}
 
 				return nil
@@ -1132,7 +1251,9 @@ func checkRestrictions(project api.Project, instances []api.Instance, profiles [
 				continue
 			}
 
-			if isContainerOrProfile && !allowContainerLowLevel && isContainerLowLevelOptionForbidden(key) {
+			// All of the interception options come with "full".
+			intercept := allowContainerInterception && strings.HasPrefix(key, "security.syscalls.intercept")
+			if isContainerOrProfile && !allowContainerLowLevel && !intercept && isContainerLowLevelOptionForbidden(key) {
 				return fmt.Errorf("Use of low-level config %q on %s %q of project %q is forbidden", key, entityTypeLabel, entityName, project.Name)
 			}
 
@@ -1278,6 +1399,7 @@ var allRestrictions = map[string]string{
 	"restricted.idmap.uid":                 "",
 	"restricted.idmap.gid":                 "",
 	"restricted.images.servers":            "",
+	"restricted.migrations.servers":        "",
 	"restricted.networks.access":           "",
 	"restricted.snapshots":                 "block",
 	"restricted.storage-pools.access":      "",
@@ -1356,17 +1478,30 @@ func isVMLowLevelOptionForbidden(key string) bool {
 
 // AllowInstanceUpdate returns an error if any project-specific limit or
 // restriction is violated when updating an existing instance.
-func AllowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, req api.InstancePut, currentConfig map[string]string) error {
-	return allowInstanceUpdate(tx, projectName, instanceName, req, currentConfig, false)
+// The check fails if the name no longer belongs to the instance with the given ID.
+// Unsafe volatile.* keys missing from req.Config are added back in restricted projects.
+func AllowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, instanceID int, req api.InstancePut) error {
+	return allowInstanceUpdate(tx, projectName, instanceName, instanceID, req, false)
 }
 
 // AllowSnapshotRestore checks project limits and restrictions for a snapshot restore, replacing unsafe volatile.* keys in req.Config.
-func AllowSnapshotRestore(tx *db.ClusterTx, projectName, instanceName string, req api.InstancePut, currentConfig map[string]string) error {
-	return allowInstanceUpdate(tx, projectName, instanceName, req, currentConfig, true)
+func AllowSnapshotRestore(tx *db.ClusterTx, projectName, instanceName string, instanceID int, req api.InstancePut) error {
+	return allowInstanceUpdate(tx, projectName, instanceName, instanceID, req, true)
 }
 
-func allowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, req api.InstancePut, currentConfig map[string]string, restore bool) error {
+func allowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, instanceID int, req api.InstancePut, restore bool) error {
+	// The checks below use the type of the named instance, so it must be the one being updated.
+	id, err := tx.GetInstanceID(context.Background(), projectName, instanceName)
+	if err != nil {
+		return err
+	}
+
+	if id != instanceID {
+		return api.StatusErrorf(http.StatusConflict, "Instance %q was replaced by another instance", instanceName)
+	}
+
 	var updatedInstance *api.Instance
+	var currentConfig map[string]string
 	info, err := fetchProject(tx, projectName, true)
 	if err != nil {
 		return err
@@ -1381,6 +1516,9 @@ func allowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, req
 		if inst.Name != instanceName {
 			continue
 		}
+
+		// Keep the recorded config to compare the volatile.* keys against.
+		currentConfig = inst.Config
 
 		info.Instances[i].Profiles = req.Profiles
 		info.Instances[i].Config = req.Config
@@ -1401,6 +1539,8 @@ func allowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, req
 	// Snapshots carry server-generated volatile.* keys that legitimately differ from the instance.
 	if restore {
 		restoreRestrictedVolatileConfig(info.Project, instType, req.Config, currentConfig)
+	} else {
+		keepRestrictedVolatileConfig(info.Project, instType, req.Config, currentConfig)
 	}
 
 	// Special case restriction checks on volatile.* keys, since we want to
@@ -1421,15 +1561,37 @@ func allowInstanceUpdate(tx *db.ClusterTx, projectName, instanceName string, req
 }
 
 // checkRestrictedVolumeConfig returns an error if a restricted project attempts to set
-// low-level volume options that are passed to filesystem tooling running as root.
+// low-level volume options that are passed to filesystem or storage tooling running as root.
 // Such projects may only use the pool's configured default or keep the volume's current value.
 func checkRestrictedVolumeConfig(tx *db.ClusterTx, info *projectInfo, poolName string, config map[string]string, currentConfig map[string]string) error {
 	if !util.IsTrue(info.Project.Config["restricted"]) {
 		return nil
 	}
 
-	value := config["block.create_options"]
-	if value == "" || value == currentConfig["block.create_options"] {
+	// Find the low-level options being changed.
+	changed := map[string]string{}
+	for key, value := range config {
+		if key != "block.create_options" && !strings.HasPrefix(key, "linstor.raw.") {
+			continue
+		}
+
+		currentValue, ok := currentConfig[key]
+		if (ok && value == currentValue) || (key == "block.create_options" && value == "") {
+			continue
+		}
+
+		changed[key] = value
+	}
+
+	// Raw LINSTOR properties can't be removed either.
+	for key := range currentConfig {
+		_, ok := config[key]
+		if !ok && strings.HasPrefix(key, "linstor.raw.") {
+			changed[key] = ""
+		}
+	}
+
+	if len(changed) == 0 {
 		return nil
 	}
 
@@ -1438,16 +1600,18 @@ func checkRestrictedVolumeConfig(tx *db.ClusterTx, info *projectInfo, poolName s
 		return err
 	}
 
-	if value != pool.Config["volume.block.create_options"] {
-		return errors.New(`Storage volume option "block.create_options" cannot be set in a restricted project`)
+	for key, value := range changed {
+		if value == "" || value != pool.Config["volume."+key] {
+			return fmt.Errorf("Storage volume option %q cannot be set in a restricted project", key)
+		}
 	}
 
 	return nil
 }
 
 // AllowVolumeConfig returns an error if any project-specific restriction is
-// violated by the effective config of a volume being created.
-func AllowVolumeConfig(tx *db.ClusterTx, projectName string, poolName string, config map[string]string) error {
+// violated by the effective config of a volume being created or updated.
+func AllowVolumeConfig(tx *db.ClusterTx, projectName string, poolName string, config map[string]string, currentConfig map[string]string) error {
 	info, err := fetchProject(tx, projectName, true)
 	if err != nil {
 		return err
@@ -1457,7 +1621,7 @@ func AllowVolumeConfig(tx *db.ClusterTx, projectName string, poolName string, co
 		return nil
 	}
 
-	return checkRestrictedVolumeConfig(tx, info, poolName, config, nil)
+	return checkRestrictedVolumeConfig(tx, info, poolName, config, currentConfig)
 }
 
 // hasDiskLimit returns whether the project sets limits.disk or a pool-specific disk limit.
@@ -1548,30 +1712,97 @@ func AllowProfileUpdate(tx *db.ClusterTx, projectName, profileName string, req a
 		return err
 	}
 
-	if info == nil {
+	if info != nil {
+		// Change the profile being updated.
+		found := false
+		for i, profile := range info.Profiles {
+			if profile.Name != profileName {
+				continue
+			}
+
+			info.Profiles[i].Config = req.Config
+			info.Profiles[i].Devices = req.Devices
+			found = true
+		}
+
+		// Refuse rather than pass an update we couldn't check (profile renamed or deleted meanwhile).
+		if !found {
+			return api.StatusErrorf(http.StatusNotFound, "Profile %q not found", profileName)
+		}
+
+		err = checkRestrictionsAndAggregateLimits(tx, info)
+		if err != nil {
+			return fmt.Errorf("Failed checking if profile update allowed: %w", err)
+		}
+	}
+
+	// The default project's profiles also apply to the projects without their own.
+	if projectName != api.ProjectDefaultName {
 		return nil
 	}
 
-	// Change the profile being updated.
-	found := false
-	for i, profile := range info.Profiles {
-		if profile.Name != profileName {
+	ctx := context.Background()
+
+	projects, err := cluster.GetProjects(ctx, tx.Tx())
+	if err != nil {
+		return err
+	}
+
+	for _, p := range projects {
+		if p.Name == api.ProjectDefaultName {
 			continue
 		}
 
-		info.Profiles[i].Config = req.Config
-		info.Profiles[i].Devices = req.Devices
-		found = true
+		err = allowInheritedProfileUpdate(tx, p.Name, profileName, req)
+		if err != nil {
+			return err
+		}
 	}
 
-	// Refuse rather than pass an update we couldn't check (profile renamed or deleted meanwhile).
-	if !found {
-		return api.StatusErrorf(http.StatusNotFound, "Profile %q not found", profileName)
+	return nil
+}
+
+// allowInheritedProfileUpdate checks a default project profile change against a project using it.
+func allowInheritedProfileUpdate(tx *db.ClusterTx, projectName string, profileName string, req api.ProfilePut) error {
+	info, err := fetchProject(tx, projectName, true)
+	if err != nil {
+		return err
 	}
+
+	if info == nil || util.IsTrue(info.Project.Config["features.profiles"]) {
+		return nil
+	}
+
+	// Only consider the profiles applied to the project's instances.
+	used := []string{}
+	for _, inst := range info.Instances {
+		used = append(used, inst.Profiles...)
+	}
+
+	if !slices.Contains(used, profileName) {
+		return nil
+	}
+
+	profiles := make([]api.Profile, 0, len(info.Profiles))
+	for _, profile := range info.Profiles {
+		if !slices.Contains(used, profile.Name) {
+			continue
+		}
+
+		if profile.Name == profileName {
+			profile.Config = req.Config
+			profile.Devices = req.Devices
+		}
+
+		profiles = append(profiles, profile)
+	}
+
+	info.Profiles = profiles
 
 	err = checkRestrictionsAndAggregateLimits(tx, info)
 	if err != nil {
-		return fmt.Errorf("Failed checking if profile update allowed: %w", err)
+		// Don't expose the details of another project.
+		return api.StatusErrorf(http.StatusForbidden, "Profile update isn't allowed by the limits or restrictions of a project using it")
 	}
 
 	return nil
@@ -2187,7 +2418,18 @@ func FilterUsedBy(authorizer auth.Authorizer, r *http.Request, entries []string)
 
 		entityType, projectName, location, pathArgs, err := cluster.URLToEntityType(entry)
 		if err != nil {
-			// Network peers aren't an entity type, they follow their network.
+			// Network peers and zones aren't entity types.
+			zoneName, zoneProject, isZone := networkZoneURL(entry)
+			if isZone {
+				err = authorizer.CheckPermission(r.Context(), r, auth.ObjectNetworkZone(zoneProject, zoneName), auth.EntitlementCanView)
+				if err == nil {
+					usedBy = append(usedBy, entry)
+				}
+
+				continue
+			}
+
+			// Peers follow their network.
 			networkName, networkProject, ok := networkPeerURL(entry)
 			if !ok {
 				continue
@@ -2254,14 +2496,35 @@ func networkPeerURL(entry string) (string, string, bool) {
 	return parts[2], projectName, true
 }
 
+// networkZoneURL returns the name and project of a network zone URL.
+func networkZoneURL(entry string) (string, string, bool) {
+	u, err := url.Parse(entry)
+	if err != nil {
+		return "", "", false
+	}
+
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 3 || parts[1] != "network-zones" {
+		return "", "", false
+	}
+
+	projectName := u.Query().Get("project")
+	if projectName == "" {
+		projectName = api.ProjectDefaultName
+	}
+
+	return parts[2], projectName, true
+}
+
 // Return true if particular restriction in project is violated.
 func projectHasRestriction(project *api.Project, restrictionKey string, blockValue string) bool {
 	if util.IsFalseOrEmpty(project.Config["restricted"]) {
 		return false
 	}
 
-	restrictionValue, ok := project.Config[restrictionKey]
-	if !ok {
+	// An empty value is the same as an unset key.
+	restrictionValue := project.Config[restrictionKey]
+	if restrictionValue == "" {
 		restrictionValue = allRestrictions[restrictionKey]
 	}
 
@@ -2274,6 +2537,11 @@ func projectHasRestriction(project *api.Project, restrictionKey string, blockVal
 
 // CheckClusterTargetRestriction check if user is allowed to use cluster member targeting.
 func CheckClusterTargetRestriction(authorizer auth.Authorizer, r *http.Request, project *api.Project, targetFlag string) error {
+	// Internal callers have no request and aren't subject to the restriction.
+	if r == nil {
+		return nil
+	}
+
 	if projectHasRestriction(project, "restricted.cluster.target", "block") && targetFlag != "" {
 		// Allow server administrators to move instances around even when restricted (node evacuation, ...)
 		err := authorizer.CheckPermission(r.Context(), r, auth.ObjectServer(), auth.EntitlementCanOverrideClusterTargetRestriction)

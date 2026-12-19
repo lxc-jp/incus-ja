@@ -238,12 +238,13 @@ func (c *ClusterTx) GetInstancesByMemberAddress(ctx context.Context, offlineThre
 	return memberAddressInstances, nil
 }
 
-// GetNICConflictCandidateIDs returns the IDs of instances on the given member that may conflict with a NIC
-// using the supplied instance name, MAC address or static addresses, either directly or through a profile.
+// GetNICConflictCandidateIDs returns the IDs of instances on the given member (or on all members if empty) that may
+// conflict with a NIC using the supplied instance name, MAC address or static addresses, either directly, through a
+// profile or as assigned address.
 // The supplied values must be lower case.
 func (c *ClusterTx) GetNICConflictCandidateIDs(ctx context.Context, member string, name string, hwaddr string, addresses []string) ([]int, error) {
 	conditions := []string{}
-	args := []any{member}
+	args := []any{}
 
 	if name != "" {
 		conditions = append(conditions, "lower(instances.name) = lower(?)")
@@ -253,6 +254,13 @@ func (c *ClusterTx) GetNICConflictCandidateIDs(ctx context.Context, member strin
 	if hwaddr != "" {
 		conditions = append(conditions, "EXISTS (SELECT 1 FROM instances_config WHERE instances_config.instance_id = instances.id AND instances_config.key LIKE 'volatile.%.hwaddr' AND lower(instances_config.value) = ?)")
 		args = append(args, hwaddr)
+	}
+
+	if len(addresses) > 0 {
+		conditions = append(conditions, fmt.Sprintf("EXISTS (SELECT 1 FROM instances_config WHERE instances_config.instance_id = instances.id AND (instances_config.key LIKE 'volatile.%%.ipv4.address' OR instances_config.key LIKE 'volatile.%%.ipv6.address') AND lower(instances_config.value) IN %s)", query.Params(len(addresses))))
+		for _, address := range addresses {
+			args = append(args, address)
+		}
 	}
 
 	deviceCondition := func(table string) (string, []any) {
@@ -291,9 +299,26 @@ func (c *ClusterTx) GetNICConflictCandidateIDs(ctx context.Context, member strin
 		return nil, nil
 	}
 
-	stmt := "SELECT instances.id FROM instances JOIN nodes ON nodes.id = instances.node_id WHERE nodes.name = ? AND (" + strings.Join(conditions, " OR ") + ")"
+	stmt := "SELECT instances.id FROM instances JOIN nodes ON nodes.id = instances.node_id WHERE (" + strings.Join(conditions, " OR ") + ")"
+	if member != "" {
+		stmt += " AND nodes.name = ?"
+		args = append(args, member)
+	}
 
 	return query.SelectIntegers(ctx, c.tx, stmt, args...)
+}
+
+// GetLocalInstanceIDsWithConfig returns the IDs of the instances on the local member that may have the given
+// config key set, either directly or through a profile. Overrides aren't applied, so check the expanded config.
+func (c *ClusterTx) GetLocalInstanceIDsWithConfig(ctx context.Context, key string) ([]int, error) {
+	stmt := `
+SELECT instances.id FROM instances
+  WHERE instances.node_id = ? AND (
+    EXISTS (SELECT 1 FROM instances_config WHERE instances_config.instance_id = instances.id AND instances_config.key = ? AND instances_config.value != '')
+    OR EXISTS (SELECT 1 FROM instances_profiles JOIN profiles_config ON profiles_config.profile_id = instances_profiles.profile_id WHERE instances_profiles.instance_id = instances.id AND profiles_config.key = ? AND profiles_config.value != '')
+  )`
+
+	return query.SelectIntegers(ctx, c.tx, stmt, c.nodeID, key, key)
 }
 
 // ErrInstanceListStop used as return value from InstanceList's instanceFunc when prematurely stopping the search.
@@ -302,9 +327,6 @@ var ErrInstanceListStop = errors.New("search stopped")
 // InstanceList loads all instances across all projects and for each instance runs the instanceFunc passing in the
 // instance and it's project and profiles. Accepts optional filter arguments to specify a subset of instances.
 func (c *ClusterTx) InstanceList(ctx context.Context, instanceFunc func(inst InstanceArgs, project api.Project) error, filters ...cluster.InstanceFilter) error {
-	projectsByName := make(map[string]*api.Project)
-	var instances map[int]InstanceArgs
-
 	emptyFilter := cluster.InstanceFilter{}
 	validFilters := []cluster.InstanceFilter{}
 	for _, filter := range filters {
@@ -317,6 +339,29 @@ func (c *ClusterTx) InstanceList(ctx context.Context, instanceFunc func(inst Ins
 		}
 	}
 
+	// Get all instances using supplied filter.
+	dbInstances, err := cluster.GetInstances(ctx, c.tx, validFilters...)
+	if err != nil {
+		return fmt.Errorf("Failed loading instances: %w", err)
+	}
+
+	return c.instanceList(ctx, instanceFunc, dbInstances)
+}
+
+// InstanceListByID is the same as InstanceList but for the instances with the given database IDs.
+func (c *ClusterTx) InstanceListByID(ctx context.Context, instanceFunc func(inst InstanceArgs, project api.Project) error, instanceIDs []int) error {
+	dbInstances, err := cluster.GetInstancesByID(ctx, c.tx, instanceIDs)
+	if err != nil {
+		return fmt.Errorf("Failed loading instances: %w", err)
+	}
+
+	return c.instanceList(ctx, instanceFunc, dbInstances)
+}
+
+// instanceList runs instanceFunc on each of the given instances along with its project.
+func (c *ClusterTx) instanceList(ctx context.Context, instanceFunc func(inst InstanceArgs, project api.Project) error, dbInstances []cluster.Instance) error {
+	projectsByName := make(map[string]*api.Project)
+
 	// Retrieve required info from the database in single transaction for performance.
 	// Get all projects.
 	projects, err := cluster.GetProjects(ctx, c.tx)
@@ -324,14 +369,8 @@ func (c *ClusterTx) InstanceList(ctx context.Context, instanceFunc func(inst Ins
 		return fmt.Errorf("Failed loading projects: %w", err)
 	}
 
-	// Get all instances using supplied filter.
-	dbInstances, err := cluster.GetInstances(ctx, c.tx, validFilters...)
-	if err != nil {
-		return fmt.Errorf("Failed loading instances: %w", err)
-	}
-
 	// Fill instances with config, devices and profiles.
-	instances, err = c.InstancesToInstanceArgs(ctx, true, dbInstances...)
+	instances, err := c.InstancesToInstanceArgs(ctx, true, dbInstances...)
 	if err != nil {
 		return err
 	}
@@ -523,21 +562,15 @@ func (c *ClusterTx) instanceProfilesFill(ctx context.Context, snapshotsMode bool
 	}
 
 	if len(profilesByID) > 0 {
-		// Get all profiles.
-		profiles, err := cluster.GetProfiles(ctx, c.Tx())
-		if err != nil {
-			return fmt.Errorf("Failed loading profiles: %w", err)
+		// Only load the profiles referenced by the instances in the list.
+		profileIDs := make([]int, 0, len(profilesByID))
+		for profileID := range profilesByID {
+			profileIDs = append(profileIDs, profileID)
 		}
 
-		// Only keep the profiles that are actually referenced by the instances in the list.
-		referencedProfiles := make([]cluster.Profile, 0, len(profilesByID))
-		for _, profile := range profiles {
-			_, ok := profilesByID[profile.ID]
-			if !ok {
-				continue
-			}
-
-			referencedProfiles = append(referencedProfiles, profile)
+		referencedProfiles, err := cluster.GetProfilesByID(ctx, c.Tx(), profileIDs)
+		if err != nil {
+			return fmt.Errorf("Failed loading profiles: %w", err)
 		}
 
 		// Get the configs of the referenced profiles.
@@ -837,27 +870,57 @@ func (c *ClusterTx) GetInstanceSnapshotsWithName(ctx context.Context, project st
 	return instances, nil
 }
 
-// GetLocalInstanceWithVsockID returns all available instances with the given config key and value.
-func (c *ClusterTx) GetLocalInstanceWithVsockID(ctx context.Context, vsockID int) (*cluster.Instance, error) {
+// GetLocalInstancesWithVsockID returns all local VMs that used the given vsock ID as of last start.
+func (c *ClusterTx) GetLocalInstancesWithVsockID(ctx context.Context, vsockID int) ([]cluster.Instance, error) {
 	q := `
 SELECT instances.id, projects.name AS project, instances.name, nodes.name AS node, instances.type, instances.architecture, instances.ephemeral, instances.creation_date, instances.stateful, instances.last_use_date, coalesce(instances.description, ''), instances.expiry_date
   FROM instances JOIN projects ON instances.project_id = projects.id JOIN nodes ON instances.node_id = nodes.id JOIN instances_config ON instances.id = instances_config.instance_id
-  WHERE instances.node_id = ? AND instances.type = ? AND instances_config.key = "volatile.vsock_id" AND instances_config.value = ? LIMIT 1
+  WHERE instances.node_id = ? AND instances.type = ? AND instances_config.key = "volatile.vsock_id" AND instances_config.value = ?
+  ORDER BY instances.id
   `
 
-	inargs := []any{c.nodeID, instancetype.VM, vsockID}
-	inst := cluster.Instance{}
+	instances := []cluster.Instance{}
 
-	err := c.tx.QueryRowContext(ctx, q, inargs...).Scan(&inst.ID, &inst.Project, &inst.Name, &inst.Node, &inst.Type, &inst.Architecture, &inst.Ephemeral, &inst.CreationDate, &inst.Stateful, &inst.LastUseDate, &inst.Description, &inst.ExpiryDate)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, api.StatusErrorf(http.StatusNotFound, "Instance not found")
+	err := query.Scan(ctx, c.tx, q, func(scan func(dest ...any) error) error {
+		inst := cluster.Instance{}
+
+		err := scan(&inst.ID, &inst.Project, &inst.Name, &inst.Node, &inst.Type, &inst.Architecture, &inst.Ephemeral, &inst.CreationDate, &inst.Stateful, &inst.LastUseDate, &inst.Description, &inst.ExpiryDate)
+		if err != nil {
+			return err
 		}
 
+		instances = append(instances, inst)
+
+		return nil
+	}, c.nodeID, instancetype.VM, vsockID)
+	if err != nil {
 		return nil, err
 	}
 
-	return &inst, nil
+	return instances, nil
+}
+
+// GetInstanceWithUUID returns the project and name of the instance with the given volatile.uuid.
+func (c *ClusterTx) GetInstanceWithUUID(ctx context.Context, instanceUUID string) (string, string, error) {
+	key := "volatile.uuid"
+
+	configs, err := cluster.GetConfig(ctx, c.tx, "instances", "instance", cluster.ConfigFilter{Key: &key, Value: &instanceUUID})
+	if err != nil {
+		return "", "", err
+	}
+
+	for instanceID := range configs {
+		instances, err := cluster.GetInstances(ctx, c.tx, cluster.InstanceFilter{ID: &instanceID})
+		if err != nil {
+			return "", "", err
+		}
+
+		if len(instances) > 0 {
+			return instances[0].Project, instances[0].Name, nil
+		}
+	}
+
+	return "", "", api.StatusErrorf(http.StatusNotFound, "Instance not found")
 }
 
 // GetInstancePool returns the storage pool of a given instance (or snapshot).
@@ -872,16 +935,17 @@ func (c *ClusterTx) GetInstancePool(ctx context.Context, projectName string, ins
 	// unique, and their storage volumes carry the same name, their storage
 	// volumes are unique too.
 	poolName := ""
+	// The + keeps the planner off the pool prefix of the unique index, which walks every volume of the pool.
 	q := fmt.Sprintf(`
 SELECT storage_pools.name FROM storage_pools
-  JOIN storage_volumes_all ON storage_pools.id=storage_volumes_all.storage_pool_id
-  JOIN instances ON instances.name=storage_volumes_all.name
+  JOIN storage_volumes ON storage_pools.id=+storage_volumes.storage_pool_id
+  JOIN instances ON instances.name=storage_volumes.name
   JOIN projects ON projects.id=instances.project_id
  WHERE projects.name=?
-   AND storage_volumes_all.name=?
-   AND storage_volumes_all.type IN (?,?)
-   AND storage_volumes_all.project_id = instances.project_id
-   AND (storage_volumes_all.node_id=? OR storage_volumes_all.node_id IS NULL AND storage_pools.driver IN %s)`, query.Params(len(remoteDrivers)))
+   AND storage_volumes.name=?
+   AND storage_volumes.type IN (?,?)
+   AND storage_volumes.project_id = instances.project_id
+   AND (storage_volumes.node_id=? OR storage_volumes.node_id IS NULL AND storage_pools.driver IN %s)`, query.Params(len(remoteDrivers)))
 	inargs := []any{projectName, instanceName, StoragePoolVolumeTypeContainer, StoragePoolVolumeTypeVM, c.nodeID}
 	outargs := []any{&poolName}
 
@@ -1038,8 +1102,11 @@ ORDER BY instances_snapshots.creation_date, instances_snapshots.id
 
 		fields := strings.SplitN(pattern, "%d", 2)
 
+		// Only the "%d" is a placeholder, the rest of the pattern is literal.
+		format := strings.ReplaceAll(fields[0], "%", "%%") + "%d" + strings.ReplaceAll(fields[1], "%", "%%")
+
 		var num int
-		count, err := fmt.Sscanf(snapOnlyName, fmt.Sprintf("%s%%d%s", fields[0], fields[1]), &num)
+		count, err := fmt.Sscanf(snapOnlyName, format, &num)
 		if err != nil || count != 1 {
 			continue
 		}

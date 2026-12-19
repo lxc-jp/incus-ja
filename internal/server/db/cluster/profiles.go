@@ -5,7 +5,9 @@ package cluster
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/lxc/incus/v7/internal/server/device/config"
 	"github.com/lxc/incus/v7/shared/api"
@@ -108,11 +110,18 @@ func GetProfilesIfEnabled(ctx context.Context, tx *sql.Tx, projectName string, n
 		projectName = "default"
 	}
 
+	// Only query each profile once as the list of names may come from a client and hold duplicates.
+	profilesByName := map[string]*Profile{}
 	profiles := make([]Profile, 0, len(names))
 	for _, name := range names {
-		profile, err := GetProfile(ctx, tx, projectName, name)
-		if err != nil {
-			return nil, err
+		profile, found := profilesByName[name]
+		if !found {
+			profile, err = GetProfile(ctx, tx, projectName, name)
+			if err != nil {
+				return nil, err
+			}
+
+			profilesByName[name] = profile
 		}
 
 		profiles = append(profiles, *profile)
@@ -191,4 +200,21 @@ func GetReferencedProfileDevices(ctx context.Context, tx *sql.Tx, profiles []Pro
 	}
 
 	return GetDevices(ctx, tx, "profiles", "profile", DeviceFilter{ReferenceID: profileIDs})
+}
+
+// GetProfilesByID returns the profiles with the given database IDs.
+func GetProfilesByID(ctx context.Context, tx *sql.Tx, profileIDs []int) ([]Profile, error) {
+	if len(profileIDs) == 0 {
+		return []Profile{}, nil
+	}
+
+	// Inline the integers as cowsql struggles with large numbers of query parameters.
+	values := make([]string, 0, len(profileIDs))
+	for _, profileID := range profileIDs {
+		values = append(values, fmt.Sprintf("%d", profileID))
+	}
+
+	q := fmt.Sprintf("SELECT %s FROM profiles JOIN projects ON profiles.project_id = projects.id WHERE profiles.id IN (%s) ORDER BY projects.id, profiles.name", profileColumns(), strings.Join(values, ","))
+
+	return getProfilesRaw(ctx, tx, q)
 }

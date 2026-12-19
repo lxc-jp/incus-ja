@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,21 +58,23 @@ func ConfigDiff(oldConfig map[string]string, newConfig map[string]string) ([]str
 				userOnly = false
 			}
 
-			if !slices.Contains(changedConfig, key) {
-				changedConfig = append(changedConfig, key)
-			}
+			changedConfig = append(changedConfig, key)
 		}
 	}
 
 	for key := range newConfig {
-		if oldConfig[key] != newConfig[key] {
+		// Keys present in the old config were handled above.
+		_, ok := oldConfig[key]
+		if ok {
+			continue
+		}
+
+		if newConfig[key] != "" {
 			if !strings.HasPrefix(key, "user.") {
 				userOnly = false
 			}
 
-			if !slices.Contains(changedConfig, key) {
-				changedConfig = append(changedConfig, key)
-			}
+			changedConfig = append(changedConfig, key)
 		}
 	}
 
@@ -307,9 +310,23 @@ func VolumeDBCreate(pool Pool, projectName string, volumeName string, volumeDesc
 			return err
 		}
 
-		// Re-check project limits now that the volume is recorded, so concurrent creations
-		// can't all pass the earlier check.
 		if volumeType == drivers.VolumeTypeCustom {
+			// Re-check the project's features, they may have changed since the request was authorized.
+			dbProject, err := cluster.GetProject(ctx, tx.Tx(), projectName)
+			if err != nil {
+				return err
+			}
+
+			apiProject, err := dbProject.ToAPI(ctx, tx.Tx())
+			if err != nil {
+				return err
+			}
+
+			if project.StorageVolumeProjectFromRecord(apiProject, volDBType) != projectName {
+				return api.StatusErrorf(http.StatusBadRequest, "Project %q doesn't have its own custom volumes", projectName)
+			}
+
+			// Re-check project limits and restrictions now that the volume is recorded.
 			return project.CheckLimits(tx, projectName)
 		}
 
@@ -621,6 +638,16 @@ func ImageVirtualSize(sysOS *sys.OS, imgPath string) (int64, error) {
 	return imgInfo.VirtualSize, nil
 }
 
+// volumeSizeBytes returns the volume's configured size in bytes, 0 if it has none.
+func volumeSizeBytes(vol drivers.Volume) (int64, error) {
+	size := vol.ExpandedConfig("size")
+	if size == "" {
+		return 0, nil
+	}
+
+	return units.ParseByteSizeString(size)
+}
+
 // tarballContentSize returns the total size of the entries in a possibly compressed tarball, giving up past maxSize.
 func tarballContentSize(path string, outputPath string, maxSize int64) (int64, error) {
 	f, err := os.Open(path)
@@ -671,7 +698,9 @@ func tarballContentSize(path string, outputPath string, maxSize int64) (int64, e
 // VM Format A: Separate metadata tarball and root qcow2 file.
 //   - Unpack metadata tarball into mountPath.
 //   - Check rootBlockPath is a file and convert qcow2 file into raw format in rootBlockPath.
-func ImageUnpack(imageFile string, vol drivers.Volume, destBlockFile string, sysOS *sys.OS, allowUnsafeResize bool, targetIsZero bool, tracker *ioprogress.ProgressTracker, targetFormat string) (int64, error) {
+//
+// A positive maxSize bounds the content unpacked from a unified VM image.
+func ImageUnpack(imageFile string, vol drivers.Volume, destBlockFile string, sysOS *sys.OS, allowUnsafeResize bool, targetIsZero bool, tracker *ioprogress.ProgressTracker, targetFormat string, maxSize int64) (int64, error) {
 	l := logger.Log.AddContext(logger.Ctx{"imageFile": imageFile, "volName": vol.Name()})
 	l.Info("Image unpack started")
 	defer l.Info("Image unpack stopped")
@@ -939,19 +968,18 @@ func ImageUnpack(imageFile string, vol drivers.Volume, destBlockFile string, sys
 		defer logger.WarnOnError(func() error { return os.RemoveAll(tempDir) }, "Failed to remove temporary directory")
 
 		// Only the compressed image was held to the project's budget, bound what gets unpacked.
-		if vol.ExpandedConfig("size") != "" {
-			sizeBytes, err := units.ParseByteSizeString(vol.ExpandedConfig("size"))
+		if maxSize > 0 {
+			contentSize, err := tarballContentSize(imageFile, tempDir, maxSize+(4*1024*1024))
+			if errors.Is(err, archive.ErrDecompressedTooLarge) {
+				return -1, fmt.Errorf("Image content exceeds the volume size (%d)", maxSize)
+			}
+
 			if err != nil {
 				return -1, err
 			}
 
-			contentSize, err := tarballContentSize(imageFile, tempDir, sizeBytes+(4*1024*1024))
-			if err != nil {
-				return -1, err
-			}
-
-			if sizeBytes > 0 && contentSize > sizeBytes+(4*1024*1024) {
-				return -1, fmt.Errorf("Image content size (%d) exceeds the volume size (%d)", contentSize, sizeBytes)
+			if contentSize > maxSize+(4*1024*1024) {
+				return -1, fmt.Errorf("Image content size (%d) exceeds the volume size (%d)", contentSize, maxSize)
 			}
 		}
 
@@ -1180,6 +1208,138 @@ func VolumeUsedByInstanceDevices(s *state.State, poolName string, projectName st
 			return nil
 		})
 	})
+}
+
+// customVolumeKey identifies a custom volume by its storage pool, storage project and name.
+type customVolumeKey struct {
+	poolName    string
+	projectName string
+	volumeName  string
+}
+
+// CustomVolumeUsers finds the users of custom volumes, loading all disk devices once on first use.
+type CustomVolumeUsers struct {
+	state *state.State
+
+	loaded    bool
+	instances map[customVolumeKey][]cluster.Instance
+	profiles  map[customVolumeKey][]cluster.Profile
+}
+
+// NewCustomVolumeUsers returns a CustomVolumeUsers which has yet to load the instances and profiles.
+func NewCustomVolumeUsers(s *state.State) *CustomVolumeUsers {
+	return &CustomVolumeUsers{state: s}
+}
+
+// load fills in the instances and profiles using custom volumes.
+func (u *CustomVolumeUsers) load(ctx context.Context) error {
+	// usedVolumes returns the volumes of the storage project used by the devices.
+	usedVolumes := func(devices []cluster.Device, projectName string) []customVolumeKey {
+		var keys []customVolumeKey
+
+		// Look for disks using a pool, the volume name is the first part of the "source" property.
+		for _, dev := range devices {
+			if dev.Type != cluster.TypeDisk || dev.Config["pool"] == "" {
+				continue
+			}
+
+			volumeName, _, _ := strings.Cut(dev.Config["source"], "/")
+			if volumeName == "" {
+				continue
+			}
+
+			key := customVolumeKey{poolName: dev.Config["pool"], projectName: projectName, volumeName: volumeName}
+			if !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+
+		return keys
+	}
+
+	// Retrieve required info from the database in single transaction for performance.
+	return u.state.DB.Cluster.Transaction(ctx, func(ctx context.Context, tx *db.ClusterTx) error {
+		projects, err := cluster.GetProjects(ctx, tx.Tx())
+		if err != nil {
+			return fmt.Errorf("Failed loading projects: %w", err)
+		}
+
+		// Index of the effective storage project of all projects by name.
+		storageProjects := make(map[string]string, len(projects))
+		for _, p := range projects {
+			apiProject, err := p.ToAPI(ctx, tx.Tx())
+			if err != nil {
+				return fmt.Errorf("Failed loading config for project %q: %w", p.Name, err)
+			}
+
+			storageProjects[p.Name] = project.StorageVolumeProjectFromRecord(apiProject, db.StoragePoolVolumeTypeCustom)
+		}
+
+		// Only the devices are needed, so don't load the instance and profile configs.
+		dbInstances, err := cluster.GetInstances(ctx, tx.Tx())
+		if err != nil {
+			return fmt.Errorf("Failed loading instances: %w", err)
+		}
+
+		instanceDevices, err := cluster.GetAllInstanceDevices(ctx, tx.Tx())
+		if err != nil {
+			return fmt.Errorf("Failed loading instance devices: %w", err)
+		}
+
+		instances := map[customVolumeKey][]cluster.Instance{}
+		for _, inst := range dbInstances {
+			for _, key := range usedVolumes(instanceDevices[inst.ID], storageProjects[inst.Project]) {
+				instances[key] = append(instances[key], inst)
+			}
+		}
+
+		dbProfiles, err := cluster.GetProfiles(ctx, tx.Tx())
+		if err != nil {
+			return fmt.Errorf("Failed loading profiles: %w", err)
+		}
+
+		profileDevices, err := cluster.GetAllProfileDevices(ctx, tx.Tx())
+		if err != nil {
+			return fmt.Errorf("Failed loading profile devices: %w", err)
+		}
+
+		profiles := map[customVolumeKey][]cluster.Profile{}
+		for _, profile := range dbProfiles {
+			for _, key := range usedVolumes(profileDevices[profile.ID], storageProjects[profile.Project]) {
+				profiles[key] = append(profiles[key], profile)
+			}
+		}
+
+		u.instances = instances
+		u.profiles = profiles
+		u.loaded = true
+
+		return nil
+	})
+}
+
+// UsedBy returns the instances and profiles using the custom volume of the given pool and (storage) project.
+func (u *CustomVolumeUsers) UsedBy(ctx context.Context, poolName string, projectName string, vol *api.StorageVolume) ([]cluster.Instance, []cluster.Profile, error) {
+	if !u.loaded {
+		err := u.load(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	key := customVolumeKey{poolName: poolName, projectName: projectName, volumeName: vol.Name}
+
+	var instances []cluster.Instance
+	for _, inst := range u.instances[key] {
+		// A volume on a specific cluster member can't be used by an instance elsewhere.
+		if vol.Location != "" && inst.Node != vol.Location {
+			continue
+		}
+
+		instances = append(instances, inst)
+	}
+
+	return instances, u.profiles[key], nil
 }
 
 // VolumeUsedByExclusiveRemoteInstancesWithProfiles checks if custom volume is exclusively attached to a remote

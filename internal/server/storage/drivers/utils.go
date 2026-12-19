@@ -298,6 +298,15 @@ func GetSnapshotVolumeName(parentName, snapshotName string) string {
 	return fmt.Sprintf("%s%s%s", parentName, internalInstance.SnapshotDelimiter, snapshotName)
 }
 
+// validateSnapshotName ensures a snapshot name from untrusted input (backup or migration header) is a single path segment.
+func validateSnapshotName(snapshotName string) error {
+	if snapshotName == "" || snapshotName == "." || snapshotName == ".." || strings.Contains(snapshotName, internalInstance.SnapshotDelimiter) {
+		return fmt.Errorf("Invalid snapshot name %q", snapshotName)
+	}
+
+	return nil
+}
+
 // CreateParentSnapshotDirIfMissing creates the parent directory for volume snapshots.
 func CreateParentSnapshotDirIfMissing(poolName string, volType VolumeType, volName string) error {
 	snapshotsPath := GetVolumeSnapshotDir(poolName, volType, volName)
@@ -603,14 +612,20 @@ func shrinkFileSystem(fsType string, devPath string, vol Volume, byteSize int64,
 			return nil
 		}, true, nil)
 	case "btrfs":
-		return vol.MountTask(func(mountPath string, op *operations.Operation) error {
-			_, err := subprocess.RunCommand("btrfs", "filesystem", "resize", strSize, mountPath)
-			if err != nil {
-				return err
-			}
+		err := vol.driver.MountVolume(vol, nil)
+		if err != nil {
+			return err
+		}
 
-			return nil
-		}, nil)
+		_, taskErr := subprocess.RunCommand("btrfs", "filesystem", "resize", strSize, vol.MountPath())
+
+		// Keep the block device as the caller resizes it next.
+		_, err = vol.driver.UnmountVolume(vol, true, nil)
+		if taskErr != nil {
+			return taskErr
+		}
+
+		return err
 	}
 
 	return fmt.Errorf("Unrecognised filesystem type %q", fsType)
@@ -904,7 +919,7 @@ func BlockDiskSizeBytes(blockDiskPath string) (int64, error) {
 	}
 
 	// Block device is assumed to be a raw file.
-	fi, err := os.Lstat(blockDiskPath)
+	fi, err := os.Stat(blockDiskPath)
 	if err != nil {
 		return -1, err
 	}
@@ -1289,8 +1304,8 @@ func UnpackVolume(d Driver, vol Volume, r io.ReadSeeker, tarArgs []string, unpac
 			args = append(args, fmt.Sprintf("--strip-components=%d", len(srcParts)))
 		}
 
-		// Directory to unpack comes after other options.
-		args = append(args, srcPrefix)
+		// Directory to unpack comes after other options and must not be parsed as one.
+		args = append(args, "--", srcPrefix)
 
 		// Extract filesystem volume.
 		d.Logger().Debug(fmt.Sprintf("Unpacking %s filesystem volume", volTypeName), logger.Ctx{"source": srcPrefix, "target": mountPath, "args": fmt.Sprintf("%+v", args)})
@@ -1428,4 +1443,79 @@ func UnpackVolume(d Driver, vol Volume, r io.ReadSeeker, tarArgs []string, unpac
 	}
 
 	return nil
+}
+
+// backupStreamCommand adds the output of a command to a backup as a file of unknown size.
+func backupStreamCommand(writer instancewriter.InstanceWriter, fileName string, name string, args ...string) error {
+	pipeReader, pipeWriter := io.Pipe()
+
+	chErr := make(chan error, 1)
+	go func() {
+		err := subprocess.RunCommandWithFds(context.TODO(), nil, pipeWriter, name, args...)
+		_ = pipeWriter.CloseWithError(err)
+		chErr <- err
+	}()
+
+	fi := instancewriter.FileInfo{
+		FileName:    fileName,
+		FileMode:    0o600,
+		FileModTime: time.Now(),
+	}
+
+	// Closing the reader unblocks the command if the backup can't be written.
+	err := writer.WriteFileFromStream(pipeReader, &fi)
+	_ = pipeReader.CloseWithError(err)
+
+	cmdErr := <-chErr
+	if cmdErr != nil {
+		return cmdErr
+	}
+
+	return err
+}
+
+// tarStreamReader reads a file stored as consecutive tarball entries sharing its name.
+type tarStreamReader struct {
+	tr   *tar.Reader
+	name string
+	done bool
+}
+
+// Read reads from the current entry, moving on to the next one for as long as it has the same name.
+func (r *tarStreamReader) Read(p []byte) (int, error) {
+	for {
+		if r.done {
+			return 0, io.EOF
+		}
+
+		n, err := r.tr.Read(p)
+		if n > 0 || (err != nil && !errors.Is(err, io.EOF)) {
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+
+			return n, err
+		}
+
+		if err == nil {
+			continue
+		}
+
+		hdr, err := r.tr.Next()
+		if errors.Is(err, io.EOF) {
+			r.done = true
+
+			return 0, io.EOF
+		}
+
+		if err != nil {
+			return 0, err
+		}
+
+		if hdr.Name != r.name {
+			r.done = true
+
+			return 0, io.EOF
+		}
+	}
 }

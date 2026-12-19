@@ -116,6 +116,15 @@ Incus は以下のネットワークタイプをサポートします:
 
   OVN ネットワークを親インターフェースに接続する際のプリセット設定を提供します。
 
+{ref}`network-routed`
+: % Include content from [../reference/network_routed.md](../reference/network_routed.md)
+  ```{include} ../reference/network_routed.md
+      :start-after: <!-- Include start routed intro -->
+      :end-before: <!-- Include end routed intro -->
+  ```
+
+  Incusの文脈では、仮想マシンのDHCPを含む、インスタンスをrouted NICに接続する際に使うプリセットの設定を`routed`ネットワークタイプは提供します。
+
 ## お勧めの設定
 
 一般に、マネージドネットワークは設定が容易で設定を繰り返すこと無く複数のインスタンスで同じネットワークを再利用できるので、マネージドネットワークが使用できる場合はこれを使用すべきです。

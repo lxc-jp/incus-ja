@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	ovsModel "github.com/ovn-kubernetes/libovsdb/model"
 	"github.com/ovn-kubernetes/libovsdb/ovsdb"
@@ -44,6 +46,74 @@ func (o *SB) GetLogicalRouterPortActiveChassisHostname(ctx context.Context, ovnR
 	return chassis.Hostname, nil
 }
 
+// GetLogicalSwitchPortChassis gets the name of the chassis the logical switch port is bound to, empty if unbound.
+func (o *SB) GetLogicalSwitchPortChassis(ctx context.Context, portName OVNSwitchPort) (string, error) {
+	// Look for the port binding.
+	pb := &ovnSB.PortBinding{
+		LogicalPort: string(portName),
+	}
+
+	err := o.client.Get(ctx, pb)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", nil
+		}
+
+		return "", err
+	}
+
+	if pb.Chassis == nil {
+		return "", nil
+	}
+
+	// Get the associated chassis.
+	chassis := &ovnSB.Chassis{
+		UUID: *pb.Chassis,
+	}
+
+	err = o.client.Get(ctx, chassis)
+	if err != nil {
+		return "", err
+	}
+
+	return chassis.Name, nil
+}
+
+// WaitForDatapaths waits for northd to have created the datapaths of the named logical switches and routers.
+func (o *SB) WaitForDatapaths(ctx context.Context, names ...string) error {
+	missing := names
+
+	for {
+		if ctx.Err() != nil {
+			return fmt.Errorf("OVN northd didn't create a datapath for %s (check the ovn-northd log)", strings.Join(missing, ", "))
+		}
+
+		datapaths := []ovnSB.DatapathBinding{}
+
+		err := o.client.WhereCache(func(dp *ovnSB.DatapathBinding) bool {
+			return slices.Contains(names, dp.ExternalIDs["name"])
+		}).List(ctx, &datapaths)
+		if err != nil {
+			return err
+		}
+
+		missing = slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			return slices.ContainsFunc(datapaths, func(dp ovnSB.DatapathBinding) bool {
+				return dp.ExternalIDs["name"] == name
+			})
+		})
+
+		if len(missing) == 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // DeleteMACBindings deletes the dynamic MAC bindings for the provided IPs on the specified logical port.
 func (o *SB) DeleteMACBindings(ctx context.Context, portName OVNRouterPort, ips ...net.IP) error {
 	if len(ips) == 0 {
@@ -79,12 +149,33 @@ func (o *SB) DeleteMACBindings(ctx context.Context, portName OVNRouterPort, ips 
 	return nil
 }
 
-// GetServiceHealth returns the current health record for a particular server and port.
-func (o *SB) GetServiceHealth(ctx context.Context, address string, protocol string, port int) (string, error) {
+// GetServiceHealth returns the current health record for a particular load-balancer backend and port.
+func (o *SB) GetServiceHealth(ctx context.Context, lb ovnNB.LoadBalancer, address string, port int) (string, error) {
+	// Invalid load balancers have no health record.
+	if lb.Protocol == nil {
+		return "unknown", nil
+	}
+
+	// Get the logical port of the backend as its address is only unique within its own network.
+	var logicalPort string
+	for k, v := range lb.IPPortMappings {
+		// IPv6 addresses are stored bracketed in the mappings but not in the service monitor.
+		if strings.Trim(k, "[]") != address {
+			continue
+		}
+
+		logicalPort, _, _ = strings.Cut(v, ":")
+		break
+	}
+
+	if logicalPort == "" {
+		return "unknown", nil
+	}
+
 	services := []ovnSB.ServiceMonitor{}
 
 	err := o.client.WhereCache(func(srv *ovnSB.ServiceMonitor) bool {
-		return srv.Protocol != nil && *srv.Protocol == protocol && srv.IP == address && srv.Port == port && srv.Status != nil
+		return srv.LogicalPort == logicalPort && srv.Protocol != nil && *srv.Protocol == *lb.Protocol && srv.IP == address && srv.Port == port && srv.Status != nil
 	}).List(ctx, &services)
 	if err != nil {
 		return "", err
@@ -121,7 +212,7 @@ func (o *SB) CheckLoadBalancerOnline(ctx context.Context, lb ovnNB.LoadBalancer)
 				return false, err
 			}
 
-			status, err := o.GetServiceHealth(ctx, host, *lb.Protocol, portInt)
+			status, err := o.GetServiceHealth(ctx, lb, host, portInt)
 			if err != nil {
 				return false, err
 			}
